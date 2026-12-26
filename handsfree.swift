@@ -6,7 +6,7 @@
 // Works where you tapped: click a text box in any app, tap, and it types and sends there. Go elsewhere and it pauses.
 // 在哪裡碰就在哪裡聽：哪個 App 的打字框都行，講完就送出；你切走它就停。
 // Safety: presses Return only when that same place is frontmost, a text box is focused and new text has arrived.
-// 安全：只在同一個地方最前面、游標在打字框、真的有新的字時才按 Return。不錄音、不存檔、不連網，只看音量大小。
+// 安全：只在同一個地方最前面、游標在打字框、真的有新的字時才按 Return。不錄音、不連網，只看音量大小；只在這台 Mac 存設定和碰過的地方。
 import AppKit
 import ApplicationServices
 import AVFoundation
