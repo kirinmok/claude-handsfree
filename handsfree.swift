@@ -64,7 +64,7 @@ struct Brain {
         case .off: return []
         case .idle:
             if t - lastSpeech > 600 { s = .off; return [.off] }  // 10 分鐘沒講話就自己關
-            if hush { resumeAt = max(resumeAt, t + 0.5); lastSpeech = t; return [] }  // 電腦在朗讀，等它講完
+            if hush { resumeAt = max(resumeAt, t + 0.05); lastSpeech = t; return [] }  // 電腦在朗讀，等它講完
             guard t >= resumeAt, front, let n = box() else { return [] }
             before = n; since = t; lastLoud = t; loudTime = 0; s = .hold
             return [.down]
@@ -85,7 +85,7 @@ struct Brain {
             return []
         case .rest:
             if hush { heard = true; since = t }
-            else if heard, t - since > 1 { s = .idle; resumeAt = t; lastSpeech = t }  // 它講完 1 秒，換你
+            else if heard, t - since > 0.1 { s = .idle; resumeAt = t; lastSpeech = t }  // 它一講完就換你
             else if !heard, t - since > 1.5 { s = .idle; resumeAt = t; lastSpeech = t }  // 還在忙、沒開口：先讓你講，等它開口再放手
             return []
         case .wait:
@@ -93,7 +93,7 @@ struct Brain {
             if let n = box(), n != seen { seen = n; changedAt = t }
             if changedAt >= 0, seen > before, t - changedAt > 0.6 {
                 if send && turns { s = .rest; heard = false; since = t; return [.enter] }
-                s = .idle; resumeAt = t + 0.6; return send ? [.enter] : []
+                s = .idle; resumeAt = t + 0.3; return send ? [.enter] : []
             }
             if t - since > 8 { s = .idle; resumeAt = t }
             return []
@@ -188,12 +188,33 @@ func micMuted() -> Bool {
     return false  // 讀不到就當作沒有靜音
 }
 
+// Claude 真的打開麥克風了沒：按下按鍵後要等一下，紅燈要等它開了才亮，不然你講的開頭會不見
+func claudeListening() -> Bool? {  // nil＝這版 macOS 看不到
+    guard #available(macOS 14.2, *) else { return nil }
+    let sys = AudioObjectID(kAudioObjectSystemObject)
+    var a = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0), n: UInt32 = 0
+    guard AudioObjectGetPropertyDataSize(sys, &a, 0, nil, &n) == noErr, n > 0 else { return nil }
+    var ids = [AudioObjectID](repeating: 0, count: Int(n) / MemoryLayout<AudioObjectID>.size)
+    guard AudioObjectGetPropertyData(sys, &a, 0, nil, &n, &ids) == noErr else { return nil }
+    for id in ids {
+        var b = AudioObjectPropertyAddress(mSelector: kAudioProcessPropertyBundleID, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0)
+        var name: Unmanaged<CFString>?, m = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard AudioObjectGetPropertyData(id, &b, 0, nil, &m, &name) == noErr, let c = name?.takeRetainedValue() as String?, c.hasPrefix("com.anthropic.claudefordesktop") else { continue }
+        b.mSelector = kAudioProcessPropertyIsRunningInput
+        var on: UInt32 = 0; m = 4
+        if AudioObjectGetPropertyData(id, &b, 0, nil, &m, &on) == noErr, on != 0 { return true }
+    }
+    return false
+}
+if args.contains("--probe") { for _ in 0..<40 { print(claudeListening() as Any); usleep(100_000) }; exit(0) }
+
 // ---------- 主程式 ----------
 final class App: NSObject, NSApplicationDelegate {
-    var brain: Brain = { var b = Brain(); b.quiet = pause; b.turns = turns; return b }(), level = 0.0, boxAt = -1.0, boxVal: Int?, shiftAt = -1.0, tap: CFMachPort?, lastWarn = "", peak = 0.0, meterAt = 0.0, hush = false, hushAt = 0.0
+    var brain: Brain = { var b = Brain(); b.quiet = pause; b.turns = turns; return b }(), level = 0.0, boxAt = -1.0, boxVal: Int?, shiftAt = -1.0, tap: CFMachPort?, lastWarn = "", peak = 0.0, meterAt = 0.0, hush = false, hushAt = 0.0, ready = false, downAt = 0.0
+    let awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "listening")  // 不讓 macOS 把背景的它放慢
     let engine = AVAudioEngine(), item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     func now() -> Double { ProcessInfo.processInfo.systemUptime }
-    func say(_ s: String) { if s != lastWarn { lastWarn = s; print(s) } }
+    func say(_ s: String) { if s != lastWarn { lastWarn = s; print((args.contains("--debug") ? String(format: "%.2f ", now()) : "") + s) } }
 
     func applicationDidFinishLaunching(_ n: Notification) {
         guard isApp else { item.button?.target = self; item.button?.action = #selector(flip); start(); return }
@@ -279,12 +300,12 @@ final class App: NSObject, NSApplicationDelegate {
         do { try engine.start() } catch { print(L("✘ Microphone failed: ", "✘ 麥克風開不起來：") + "\(error.localizedDescription)") }
     }
     func draw() {
-        item.button?.title = brain.s == .off ? L("🎙️ off", "🎙️關") : brain.s == .hold ? L("🔴 on", "🔴在聽") : hush ? L("🔵 speaking", "🔵電腦在講") : brain.s == .rest ? L("🔵 waiting", "🔵等電腦回") : L("🟡 …", "🟡等一下")
+        item.button?.title = brain.s == .off ? L("🎙️ off", "🎙️關") : brain.s == .hold && ready ? L("🔴 on", "🔴在聽") : hush ? L("🔵 speaking", "🔵電腦在講") : brain.s == .rest ? L("🔵 waiting", "🔵等電腦回") : L("🟡 …", "🟡等一下")
     }
     func run(_ acts: [Act]) {
         for a in acts {
             switch a {
-            case .down: command(true); say(L("🔴 Listening", "🔴 在聽"))
+            case .down: command(true); ready = false; downAt = now(); if args.contains("--debug") { print(String(format: "%.2f ⌘", downAt)) }
             case .up:
                 command(false)
                 if args.contains("--debug") { print(String(format: "   （這段最大聲 %.4f，背景 %.4f，講話 %.1f 秒）", peak, brain.floor, brain.loudTime)) }
@@ -303,7 +324,10 @@ final class App: NSObject, NSApplicationDelegate {
         let t = now(), front = claude() != nil
         let was = brain.s, text = item.button?.title
         peak = max(peak, level)
-        if was == .hold, t - meterAt > 0.3 {  // 選單列的音量格：看得到它有沒有聽到你
+        if was == .hold, !ready, t - downAt > (claudeListening().map { $0 ? 0.05 : 3 } ?? 0.7) {
+            ready = true; say(L("🔴 Listening", "🔴 在聽")); draw()
+        }
+        if was == .hold, ready, t - meterAt > 0.3 {  // 選單列的音量格：看得到它有沒有聽到你
             meterAt = t
             let n = level < 0.002 ? 0 : min(5, 1 + Int(log2(level / 0.002)))
             item.button?.title = L("🔴 on ", "🔴在聽") + String(repeating: "▮", count: n) + String(repeating: "▯", count: 5 - n)

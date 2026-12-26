@@ -12,6 +12,7 @@ A tiny macOS helper for dictation in the Claude desktop app. One Swift file, no 
 
 Claude's desktop dictation is great, but you hold a key while you talk, then press Return to send.
 I usually want to talk because my hands are busy. I was making a papier-mâché model, with bits of paper stuck to all ten fingers.
+It helps me say things I used to skip.
 
 ## Use it
 
@@ -22,6 +23,8 @@ I usually want to talk because my hands are busy. I was making a papier-mâché 
 3. Allow Accessibility and Microphone when asked. After updating the app, if it still says ⚠️, remove it from the Accessibility list with “–” and open it again
 4. In Claude, turn on **Settings > Desktop app > Quick write > Dictate anywhere** (keep the default key, right Command)
 5. Click Claude's message box, tap **right Shift**, and talk. Pause, and it sends. Tap right Shift again to stop
+
+Wait for 🔴 before you talk. It lights up once Claude is really listening, so your first words are not lost.
 
 The 🎙️ menu in the menu bar has the pause length and Quit. It uses your own Claude account.
 
@@ -65,7 +68,7 @@ It holds right Command for you, lets go when you stop talking, waits for the tex
 
 - While it's on, **anyone talking nearby is transcribed and sent too**. Turn it off around other people
 - There's no confirmation step. Misheard words get sent
-- Accessibility is a powerful permission. It's one file, about 350 lines, so please read the code first
+- Accessibility is a powerful permission. It's one file, under 400 lines, so please read the code first
 - Tested on one Mac so far. A Claude update may break it
 
 ## Options
@@ -107,6 +110,8 @@ Claude 桌面版的聽寫很準，但要一直壓著按鍵，講完還要自己�
 3. 跳出來時，允許「輔助使用」和「麥克風」。更新 App 後如果還是顯示 ⚠️，在「輔助使用」清單按「－」移除它，再打開一次
 4. 在 Claude 打開 **Settings > Desktop app > Quick write > Dictate anywhere**（按鍵用預設的右 Command）
 5. 點一下 Claude 的對話框，碰一下**右 Shift**，直接講。停下來就送出，再碰一下關掉
+
+看到 🔴 再開口。Claude 真的開始聽了它才會亮，開頭的字才不會漏掉。
 
 右上角 🎙️ 選單可以改停頓秒數、結束程式。用的是你自己的 Claude 帳號。
 
@@ -150,7 +155,7 @@ swiftc -O handsfree.swift -o handsfree
 
 - 打開的時候，旁邊的人講的話也會被聽寫、送出。有別人在請關掉
 - 講錯了也會直接送出，沒有確認
-- 輔助使用是很大的權限。只有一個檔、大約 350 行，請先讀過程式再執行
+- 輔助使用是很大的權限。只有一個檔、不到四百行，請先讀過程式再執行
 - 目前只在一台 Mac 上試過。Claude 改版後可能失效
 
 ## 選項
