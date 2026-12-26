@@ -29,6 +29,17 @@ macOS will ask for Accessibility and Microphone access the first time.
 3. Talk. Pause for about 2.5 seconds and it sends, then keeps listening
 4. Tap right Shift again to stop. Control+C quits
 
+### Or let your AI agent install it
+
+Paste this into Claude Code, Codex, or any coding agent:
+
+```text
+Please help me install https://github.com/kirinmok/claude-handsfree on my Mac.
+Read README.md and handsfree.swift first, and tell me in plain words what it does and what permissions it needs.
+If I agree, clone it, compile it with swiftc, and run ./handsfree --selftest.
+Don't change any system settings for me. Then give me the command to start it in my own Terminal, and walk me through the permissions.
+```
+
 ## What it does
 
 It holds right Command for you, lets go when you stop talking, waits for the text to appear, then presses Return.
@@ -90,6 +101,17 @@ swiftc -O handsfree.swift -o handsfree
 2. 碰一下**右 Shift**，選單列出現 🔴在聽
 3. 直接講。停大約 2.5 秒，自動送出，然後繼續聽
 4. 再碰一下右 Shift 關掉。Control＋C 結束程式
+
+### 不會寫程式？請你的 AI 幫你裝
+
+把這段貼給 Claude Code、Codex 或其他 AI 助手：
+
+```text
+請幫我在 Mac 上安裝 https://github.com/kirinmok/claude-handsfree
+先讀 README.md 和 handsfree.swift，用白話告訴我它會做什麼、需要哪些權限。
+我同意後，再下載、用 swiftc 編譯，並執行 ./handsfree --selftest 確認正常。
+不要替我改系統設定。最後給我在自己的終端機啟動的指令，並一步一步教我開權限。
+```
 
 ## 它做了什麼
 
