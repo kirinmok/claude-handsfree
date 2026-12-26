@@ -15,6 +15,18 @@ I usually want to talk because my hands are busy. I was making a papier-mâché 
 
 ## Use it
 
+### Download the app
+
+1. Download the zip from [Releases](https://github.com/kirinmok/claude-handsfree/releases/latest), unzip it, and move **Handsfree for Claude** to Applications
+2. Open it. macOS will block it the first time, because I don't have a paid Apple developer account. If you're fine with that, go to **System Settings > Privacy & Security** and click **Open Anyway**
+3. Allow Accessibility and Microphone when asked
+4. In Claude, turn on **Settings > Desktop app > Quick write > Dictate anywhere** (keep the default key, right Command)
+5. Click Claude's message box, tap **right Shift**, and talk. Pause, and it sends. Tap right Shift again to stop
+
+The 🎙️ menu in the menu bar has the pause length and Quit. It uses your own Claude account.
+
+### Or build it yourself
+
 You need macOS, the Claude desktop app with **Settings > Desktop app > Quick write > Dictate anywhere** turned on (default key: right Command), and Xcode Command Line Tools.
 
 ```bash
@@ -53,7 +65,7 @@ It holds right Command for you, lets go when you stop talking, waits for the tex
 
 - While it's on, **anyone talking nearby is transcribed and sent too**. Turn it off around other people
 - There's no confirmation step. Misheard words get sent
-- Accessibility is a powerful permission. It's under 300 lines, so please read the code first
+- Accessibility is a powerful permission. It's one file, about 350 lines, so please read the code first
 - Tested on one Mac so far. A Claude update may break it
 
 ## Options
@@ -87,6 +99,18 @@ Claude 桌面版的聽寫很準，但要一直壓著按鍵，講完還要自己�
 會想用講的，常常就是因為手沒空。
 
 ## 怎麼用
+
+### 下載 App
+
+1. 到 [Releases](https://github.com/kirinmok/claude-handsfree/releases/latest) 下載 zip，解壓縮，把 **Handsfree for Claude** 拖進「應用程式」
+2. 打開它。第一次 macOS 會擋，因為我沒有付費的 Apple 開發者帳號。你可以接受的話，到**系統設定 > 隱私權與安全性**按**強制打開**
+3. 跳出來時，允許「輔助使用」和「麥克風」
+4. 在 Claude 打開 **Settings > Desktop app > Quick write > Dictate anywhere**（按鍵用預設的右 Command）
+5. 點一下 Claude 的對話框，碰一下**右 Shift**，直接講。停下來就送出，再碰一下關掉
+
+右上角 🎙️ 選單可以改停頓秒數、結束程式。用的是你自己的 Claude 帳號。
+
+### 或是自己編譯
 
 需要：macOS、Claude 桌面版（已打開 Settings > Desktop app > Quick write 的 Dictate anywhere，按鍵用預設的右 Command）、Xcode Command Line Tools。
 
@@ -126,7 +150,7 @@ swiftc -O handsfree.swift -o handsfree
 
 - 打開的時候，旁邊的人講的話也會被聽寫、送出。有別人在請關掉
 - 講錯了也會直接送出，沒有確認
-- 輔助使用是很大的權限。不到三百行，請先讀過程式再執行
+- 輔助使用是很大的權限。只有一個檔、大約 350 行，請先讀過程式再執行
 - 目前只在一台 Mac 上試過。Claude 改版後可能失效
 
 ## 選項

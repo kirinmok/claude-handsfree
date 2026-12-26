@@ -20,14 +20,23 @@ setvbuf(stdout, nil, _IONBF, 0)
 // --debug      印出每一段的音量 print levels
 let turnsByDefault = false
 let args = CommandLine.arguments
-let turns = turnsByDefault || args.contains("--turns")
+let isApp = Bundle.main.bundlePath.hasSuffix(".app")  // 點兩下開的 App，還是終端機開的
+let saved = UserDefaults.standard  // App 選單裡選的，下次打開還在
+let turns = turnsByDefault || args.contains("--turns") || (isApp && saved.bool(forKey: "turns"))
 let pause: Double = {
+    if isApp, (0.8...10).contains(saved.double(forKey: "pause")) { return saved.double(forKey: "pause") }
     guard let i = args.firstIndex(of: "--pause") else { return 2.5 }
     guard i + 1 < args.count, let v = Double(args[i + 1]), (0.8...10).contains(v) else { print("--pause 0.8 ~ 10"); exit(2) }
     return v
 }()
 let zh = Locale.preferredLanguages.first?.hasPrefix("zh") ?? false
 func L(_ en: String, _ tw: String) -> String { zh ? tw : en }
+@discardableResult func popup(_ title: String, _ text: String, _ buttons: [String]) -> Bool {  // 按第一個按鈕＝true
+    let a = NSAlert(); a.messageText = title; a.informativeText = text; buttons.forEach { a.addButton(withTitle: $0) }
+    NSApp.activate(ignoringOtherApps: true)
+    return a.runModal() == .alertFirstButtonReturn
+}
+func fail(_ s: String) -> Never { if isApp { popup("Handsfree", s, [L("Quit", "結束")]) } else { print(s) }; exit(1) }
 
 // ---------- 判斷（純邏輯，--selftest 會模擬） ----------
 enum Act: Equatable { case down, up, enter, off }
@@ -187,19 +196,65 @@ final class App: NSObject, NSApplicationDelegate {
     func say(_ s: String) { if s != lastWarn { lastWarn = s; print(s) } }
 
     func applicationDidFinishLaunching(_ n: Notification) {
-        item.button?.target = self; item.button?.action = #selector(flip)
+        guard isApp else { item.button?.target = self; item.button?.action = #selector(flip); start(); return }
+        takeLock(); makeMenu(); draw()
+        if AXIsProcessTrusted() { start(); return }
+        item.button?.title = L("⚠️ needs permission", "⚠️ 要開權限")
+        let go = popup(L("One permission first", "先開一個權限"),
+                       L("In the settings page that opens next, turn on “Handsfree for Claude” under Accessibility. It holds the dictation key and presses Return for you.\n\nThis app picks it up by itself, no need to reopen.",
+                         "等一下打開的設定頁面裡，把「輔助使用」的「Handsfree for Claude」打開。它要替你按住聽寫鍵、按送出。\n\n打開後它會自己接著跑，不用重開。"),
+                       [L("Open settings", "打開設定"), L("Quit", "結束")])
+        guard go else { exit(0) }
+        _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+        if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") { NSWorkspace.shared.open(u) }
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { t in if AXIsProcessTrusted() { t.invalidate(); self.start() } }
+    }
+    func applicationWillTerminate(_ n: Notification) { if held { command(false) } }
+    func welcome() {
+        guard isApp, !saved.bool(forKey: "welcomed") else { return }
+        saved.set(true, forKey: "welcomed")
+        popup(L("Ready", "準備好了"),
+              L("1. In Claude: Settings > Desktop app > Quick write, turn on “Dictate anywhere” and keep the default key, right Command\n2. Click Claude's message box\n3. Tap right Shift and talk. Pause, and it sends\n4. Tap right Shift again to stop\n\nWhile it's on, anyone talking nearby is sent too.",
+                "1. Claude 的 Settings > Desktop app > Quick write，打開 Dictate anywhere，按鍵用預設的右 Command\n2. 點一下 Claude 的對話框\n3. 碰一下右 Shift 就開始講，停下來會自動送出\n4. 再碰一下右 Shift 關掉\n\n打開的時候，旁邊的人講話也會被送出。"),
+              [L("Got it", "知道了")])
+    }
+    // ---------- App 的選單 ----------
+    let menu = NSMenu()
+    func makeMenu() {
+        menu.removeAllItems()
+        func add(_ m: NSMenu, _ t: String, _ a: Selector, tag: Int = 0, on: Bool = false) {
+            let i = NSMenuItem(title: t, action: a, keyEquivalent: ""); i.target = self; i.tag = tag; i.state = on ? .on : .off; m.addItem(i)
+        }
+        add(menu, L("Start / stop (tap right Shift)", "開始／關掉（碰一下右 Shift）"), #selector(menuFlip))
+        menu.addItem(.separator())
+        let p = NSMenu(), pi = NSMenuItem(title: L("Send after a pause of", "停多久就送出"), action: nil, keyEquivalent: "")
+        for x in [15, 25, 40] { add(p, L("\(Double(x) / 10) seconds", "\(Double(x) / 10) 秒"), #selector(setPause(_:)), tag: x, on: abs(brain.quiet * 10 - Double(x)) < 0.5) }
+        pi.submenu = p; menu.addItem(pi)
+        add(menu, L("Wait while replies are read aloud", "電腦朗讀回覆時先不聽"), #selector(setTurns), on: brain.turns)
+        menu.addItem(.separator())
+        add(menu, L("Quit", "結束"), #selector(quit))
+        item.menu = menu
+    }
+    @objc func menuFlip() { if tap != nil, timer != nil { flip() } }
+    @objc func setPause(_ i: NSMenuItem) { brain.quiet = Double(i.tag) / 10; saved.set(brain.quiet, forKey: "pause"); makeMenu() }
+    @objc func setTurns() { brain.turns.toggle(); saved.set(brain.turns, forKey: "turns"); makeMenu() }
+    @objc func quit() { NSApp.terminate(nil) }
+    var timer: Timer?
+
+    func start() {
         let mask = [CGEventType.keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown].reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
         tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask,
                                 callback: { _, type, e, _ in me.onEvent(type, e) }, userInfo: nil)
-        guard let tap else { print(L("✘ No Accessibility permission", "✘ 沒有「輔助使用」權限，開不起來")); exit(1) }
+        guard let tap else { fail(L("✘ No Accessibility permission. Turn it on, then open this again", "✘ 沒有「輔助使用」權限，打開後再開一次")) }
         CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
         AVCaptureDevice.requestAccess(for: .audio) { ok in DispatchQueue.main.async {
-            guard ok else { print(L("✘ No microphone permission", "✘ 沒有麥克風權限")); exit(1) }
+            guard ok else { fail(L("✘ No microphone permission. Turn it on in System Settings > Privacy & Security > Microphone", "✘ 沒有麥克風權限，請到系統設定 > 隱私權與安全性 > 麥克風打開")) }
             NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: self.engine, queue: .main) { _ in
                 if self.brain.s != .off { self.mic(false); self.mic(true) }  // 換麥克風（例如接上耳機）
             }
-            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in self.tick() }
+            self.timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in self.tick() }
             self.draw(); print(L("✔ Ready: tap right Shift to start, tap again to stop. Control+C quits", "✔ 準備好了：碰一下「右 Shift」開始，再碰一下關掉。結束程式按 Control＋C"))
+            self.welcome()
             if args.contains("--on") { self.flip() }
         } }
     }
@@ -226,7 +281,7 @@ final class App: NSObject, NSApplicationDelegate {
                 command(false)
                 if args.contains("--debug") { print(String(format: "   （這段最大聲 %.4f，背景 %.4f，講話 %.1f 秒）", peak, brain.floor, brain.loudTime)) }
                 peak = 0; lastWarn = ""
-            case .enter: post(36, true, flags: []); post(36, false, flags: []); say(turns ? L("✔ Sent", "✔ 送出") : L("✔ Sent", "✔ 送出"))
+            case .enter: post(36, true, flags: []); post(36, false, flags: []); say(L("✔ Sent", "✔ 送出"))
             case .off: mic(false); say(L("🎙️ Quiet for 10 minutes, turned off", "🎙️ 10 分鐘沒講話，先關掉"))
             }
         }
@@ -277,12 +332,17 @@ final class App: NSObject, NSApplicationDelegate {
 }
 func bye(_ s: Int32) { if held { command(false) }; exit(0) }  // 不管怎麼結束都放開 Command
 for s in [SIGINT, SIGTERM, SIGHUP] { signal(s, bye) }
-guard AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) else {
-    print(L("✘ Allow Accessibility access, then run again", "✘ 還沒有「輔助使用」權限，允許之後再跑一次")); exit(1)
+if !isApp, !AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) {
+    fail(L("✘ Allow Accessibility access, then run again", "✘ 還沒有「輔助使用」權限，允許之後再跑一次"))
 }
 // 同時只能開一支，不然兩支會搶著按鍵
-let lock = open(NSTemporaryDirectory() + "claude-handsfree.lock", O_CREAT | O_RDWR, 0o600)
-guard lock >= 0, flock(lock, LOCK_EX | LOCK_NB) == 0 else { print(L("✘ Already running. Press Control+C in that terminal first", "✘ 已經有一支在跑了，先到那個終端機按 Control＋C")); exit(1) }
+func takeLock() {
+    let lock = open(NSTemporaryDirectory() + "claude-handsfree.lock", O_CREAT | O_RDWR, 0o600)
+    guard lock >= 0, flock(lock, LOCK_EX | LOCK_NB) == 0 else {
+        fail(L("✘ Already running. Look for 🎙️ in the menu bar, or press Control+C in its terminal", "✘ 已經有一支在跑了：看右上角有沒有 🎙️，或到開它的終端機按 Control＋C"))
+    }
+}
+if !isApp { takeLock() }
 let me = App()
 NSApplication.shared.setActivationPolicy(.accessory)
 NSApplication.shared.delegate = me
