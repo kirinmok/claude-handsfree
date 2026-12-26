@@ -34,7 +34,7 @@ The 🎙️ menu in the menu bar has the pause length and Quit. It uses your own
 
 Click a text box in another app or website and tap **right Shift** there. Claude has to be running, because Claude does the dictation.
 
-It types and sends there, the same as in Claude. I have tried it in the ChatGPT and Muse apps, and on Facebook and in the address bar in Chrome. Others should work, but I haven't tested them. If you switch to another app or website, it pauses. Tap right Shift once in each place you want to use. It remembers them until you turn it off, so you can go back and forth. Claude itself is always remembered.
+It types and sends there, the same as in Claude. I have tried it in the ChatGPT and Muse apps, and on Facebook and in the address bar in Chrome. Others should work, but I haven't tested them. If you switch to another app or website, it pauses. Tap right Shift once in each place you want to use. It remembers them, even after you quit, so you only do this once per place. Claude itself is always remembered. To clear the list, use "Forget the places I tapped" in the 🎙️ menu. Think twice before tapping in a chat with real people.
 
 **Be careful in chats with real people.** A misheard word goes out right away.
 
@@ -72,7 +72,7 @@ It holds right Command for you, lets go when you stop talking, waits for the tex
 - It presses Return only in Claude and in places where you tapped right Shift, when that place is in front, the cursor is in a text box, and new text has arrived
 - It skips password boxes
 - Touch the keyboard or mouse and it lets go, then resumes 3 seconds after typing, or about 1 second after a click
-- It doesn't record, save or upload anything itself. It only reads the microphone's volume level. Claude does the dictation
+- It doesn't record or upload anything itself. It only reads the microphone's volume level. Your settings and the list of places you tapped (app or website names) stay on your Mac. Claude does the dictation
 - It turns itself off after 10 minutes of silence
 
 ## Before you run it
@@ -132,7 +132,7 @@ Claude 桌面版的聽寫很準，但要一直壓著按鍵，講完還要自己�
 
 點一下別的 App 或網站的打字框，在那裡碰一下**右 Shift** 就好。Claude 要開著，因為聽寫是 Claude 做的。
 
-跟在 Claude 一樣，講完就送出。目前試過 ChatGPT 和 Muse 的 App，還有 Chrome 裡的 Facebook 和網址列（搜尋）；其他的應該也可以，但我還沒試。你切到別的 App 或網站，它就先停。想用的地方，各碰一次右 Shift。關掉之前它都記得，來回切換不用重碰；回到 Claude 一定會聽。
+跟在 Claude 一樣，講完就送出。目前試過 ChatGPT 和 Muse 的 App，還有 Chrome 裡的 Facebook 和網址列（搜尋）；其他的應該也可以，但我還沒試。你切到別的 App 或網站，它就先停。想用的地方，各碰一次右 Shift。它會一直記得，關掉重開也不用再碰；回到 Claude 一定會聽。想清掉，選單裡按「忘記碰過的地方」。跟真人聊天的地方，碰之前先想一下。
 
 **跟真人聊天時要小心**，聽錯的字會馬上送出去。
 
@@ -170,7 +170,7 @@ swiftc -O handsfree.swift -o handsfree
 - 只在 Claude 和你碰過右 Shift 的地方，而且那裡在最前面、游標在打字框、真的有新的字時，才會按 Return
 - 密碼框不碰
 - 你一碰鍵盤或滑鼠，它就放手：打字後等 3 秒，點滑鼠後約 1 秒就繼續
-- 自己不錄音、不存檔、不連網，只看麥克風音量大小；聽寫由 Claude 處理
+- 自己不錄音、不連網，只看麥克風音量大小；設定和碰過的地方（App 或網站名稱）只存在你的 Mac；聽寫由 Claude 處理
 - 10 分鐘沒人講話會自己關
 
 ## 請先知道

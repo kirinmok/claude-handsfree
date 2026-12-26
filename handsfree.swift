@@ -258,7 +258,7 @@ if args.contains("--probe") { for _ in 0..<40 { print(claudeListening() as Any);
 
 // ---------- 主程式 ----------
 final class App: NSObject, NSApplicationDelegate {
-    var brain: Brain = { var b = Brain(); b.quiet = pause; b.turns = turns; return b }(), level = 0.0, boxAt = -1.0, boxVal: String?, shiftAt = -1.0, tap: CFMachPort?, lastWarn = "", peak = 0.0, meterAt = 0.0, hush = false, hushAt = 0.0, target = claudePlace, tapped: Set<String> = [claudeID], place: Place?, placeAt = -1.0, ready = false, downAt = 0.0
+    var brain: Brain = { var b = Brain(); b.quiet = pause; b.turns = turns; return b }(), level = 0.0, boxAt = -1.0, boxVal: String?, shiftAt = -1.0, tap: CFMachPort?, lastWarn = "", peak = 0.0, meterAt = 0.0, hush = false, hushAt = 0.0, target = claudePlace, tapped = Set(saved.stringArray(forKey: "places") ?? []).union([claudeID]), place: Place?, placeAt = -1.0, ready = false, downAt = 0.0
     let awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "listening")  // 不讓 macOS 把背景的它放慢
     let engine = AVAudioEngine(), item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     func now() -> Double { ProcessInfo.processInfo.systemUptime }
@@ -308,12 +308,15 @@ final class App: NSObject, NSApplicationDelegate {
         for x in [15, 25, 40] { add(p, L("\(Double(x) / 10) seconds", "\(Double(x) / 10) 秒"), #selector(setPause(_:)), tag: x, on: abs(brain.quiet * 10 - Double(x)) < 0.5) }
         pi.submenu = p; menu.addItem(pi)
         add(menu, L("Wait while replies are read aloud", "電腦朗讀回覆時先不聽"), #selector(setTurns), on: brain.turns)
+        if tapped.count > 1 { add(menu, L("Forget the \(tapped.count - 1) places I tapped", "忘記碰過的 \(tapped.count - 1) 個地方"), #selector(forget)) }
         menu.addItem(.separator())
         add(menu, L("Quit", "結束"), #selector(quit))
         item.menu = menu
     }
+    var flipID = 0
     @objc func menuFlip() { if tap != nil, timer != nil { flip() } }
     @objc func setPause(_ i: NSMenuItem) { brain.quiet = Double(i.tag) / 10; saved.set(brain.quiet, forKey: "pause"); makeMenu() }
+    @objc func forget() { stop(); tapped = [claudeID]; target = claudePlace; saved.removeObject(forKey: "places"); makeMenu() }
     @objc func setTurns() { brain.turns.toggle(); saved.set(brain.turns, forKey: "turns"); makeMenu() }
     @objc func quit() { NSApp.terminate(nil) }
     var timer: Timer?
@@ -375,20 +378,20 @@ final class App: NSObject, NSApplicationDelegate {
         }
         draw()
     }
-    @objc func flip() { flip(tries: 5) }
-    func flip(tries: Int) {
+    @objc func flip() { flipID += 1; flip(tries: 5, id: flipID, pid: NSWorkspace.shared.frontmostApplication?.processIdentifier) }
+    func flip(tries: Int, id: Int, pid: pid_t?) {
+        guard id == flipID, pid == NSWorkspace.shared.frontmostApplication?.processIdentifier else { return }  // 等的時候換了地方或又碰了鍵盤滑鼠，這一下就不算
         let p = here()
         if p == nil {  // 瀏覽器剛開始要一點時間才讓人看到網頁
-            if tries > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.flip(tries: tries - 1) }; return }
+            if tries > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.flip(tries: tries - 1, id: id, pid: pid) }; return }
             say(L("⚠️ Can't tell which site this is. Click the text box, then tap again", "⚠️ 認不出是哪個網站，先點一下打字框再碰"))
             if brain.s != .off { stop() }
             return
         }
         if let p, brain.s == .off || !tapped.contains(p.key) {  // 開始，或在別的地方碰：搬到這裡聽
             guard brain.s == .off || boxText() != nil else { stop(); return }
-            let was = brain.s == .off ? [] : tapped
             if brain.s != .off { stop() }
-            target = p; tapped = was.union([p.key, claudeID])  // 碰過的地方都記得，關掉才忘；回 Claude 一定會聽
+            target = p; if tapped.insert(p.key).inserted { saved.set(tapped.subtracting([claudeID]).sorted(), forKey: "places"); makeMenu() }  // 碰過的地方一直記得，下次打開也是
             if p != claudePlace { say("📍 \(p.name)") }
         }
         let acts = brain.toggle(now()); mic(brain.s != .off)
@@ -442,6 +445,7 @@ final class App: NSObject, NSApplicationDelegate {
         let from = pid_t(e.getIntegerValueField(.eventSourceUnixProcessID))  // 0＝真的鍵盤滑鼠
         if args.contains("--debug"), brain.s == .hold || brain.s == .wait { print(String(format: "%.2f ✋ %@ type=%d pid=%d", now(), isClaude(from) ? "Claude 打字" : "你碰了", type.rawValue, from)) }
         if isClaude(from) { if type == .keyDown { brain.claudeTyped(now()) }; return Unmanaged.passUnretained(e) }
+        flipID += 1
         let acts = brain.userTouched(now(), click: type == .leftMouseDown || type == .rightMouseDown)
         if !acts.isEmpty { run(acts) }
         return Unmanaged.passUnretained(e)
