@@ -11,7 +11,7 @@ A tiny macOS helper for dictation in the Claude desktop app. One Swift file, no 
 ## Why
 
 Claude's desktop dictation is great, but you hold a key while you talk, then press Return to send.
-I usually want to talk because my hands are busy. Mine were covered in glue.
+I usually want to talk because my hands are busy. I was making a papier-mâché model, with bits of paper stuck to all ten fingers.
 
 ## Use it
 
