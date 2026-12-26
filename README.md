@@ -34,9 +34,9 @@ The 🎙️ menu in the menu bar has the pause length and Quit. It uses your own
 
 Click a text box in another app or website and tap **right Shift** there. Claude has to be running, because Claude does the dictation.
 
-The first time in each place, it asks: **type only**, or **send too**. Pick "send too" only for AI chats. Where real people read it, a misheard word goes out right away. In a browser, each website is asked separately. If it can't tell which website you're on, it only types.
+It types and sends there, the same as in Claude. I have tried it in the ChatGPT and Muse apps so far. Other apps and websites should work, but I haven't tested them. If you switch to another app or website, it pauses. Tap right Shift once in each place you want to use. It remembers them until you turn it off, so you can go back and forth. Claude itself is always remembered.
 
-To move, tap right Shift in the new place. You can change your answer in the 🎙️ menu.
+**Be careful in chats with real people.** A misheard word goes out right away.
 
 ### Or build it yourself
 
@@ -69,7 +69,7 @@ Don't change any system settings for me. Then give me the command to start it in
 
 It holds right Command for you, lets go when you stop talking, waits for the text to appear, then presses Return.
 
-- It presses Return only in Claude or a place you said yes to, when that place is in front, the cursor is in a text box, and new text has arrived
+- It presses Return only in Claude and in places where you tapped right Shift, when that place is in front, the cursor is in a text box, and new text has arrived
 - It skips password boxes
 - Touch the keyboard or mouse and it lets go, then resumes 3 seconds after typing, or about 1 second after a click
 - It doesn't record, save or upload anything itself. It only reads the microphone's volume level. Claude does the dictation
@@ -87,7 +87,6 @@ It holds right Command for you, lets go when you stop talking, waits for the tex
 - `--pause 1.5` sends after a shorter (or longer) pause, 0.8 to 10 seconds
 - `--turns` stops listening while your text-to-speech reads a reply. Your TTS must set the microphone volume to 0 while it speaks
 - `--on` starts listening right away
-- `--forget` clears your "type only / send too" answers
 - `--selftest` runs the built-in simulations
 
 If you use Claude Code in a terminal, look at its built-in `/voice` tap mode first.
@@ -133,9 +132,9 @@ Claude 桌面版的聽寫很準，但要一直壓著按鍵，講完還要自己�
 
 點一下別的 App 或網站的打字框，在那裡碰一下**右 Shift** 就好。Claude 要開著，因為聽寫是 Claude 做的。
 
-每個地方第一次會問你：**只打字**，還是**也自動送出**。只建議在跟 AI 聊天時選自動送出；對方是真人的話，聽錯的字會馬上送出去。瀏覽器會一個網站一個網站問；看不出是哪個網站時，就只打字。
+跟在 Claude 一樣，講完就送出。目前試過 ChatGPT 和 Muse 的 App；其他 App 和網站應該也可以，但我還沒試。你切到別的 App 或網站，它就先停。想用的地方，各碰一次右 Shift。關掉之前它都記得，來回切換不用重碰；回到 Claude 一定會聽。
 
-要換地方，在新的地方碰一下右 Shift。選過的可以從 🎙️ 選單改。
+**跟真人聊天時要小心**，聽錯的字會馬上送出去。
 
 ### 或是自己編譯
 
@@ -168,7 +167,7 @@ swiftc -O handsfree.swift -o handsfree
 
 替你按住右 Command，聽到你停下來就放開，等字進到對話框再按 Return。
 
-- 只在 Claude 或你答應過的地方，而且那裡在最前面、游標在打字框、真的有新的字時，才會按 Return
+- 只在 Claude 和你碰過右 Shift 的地方，而且那裡在最前面、游標在打字框、真的有新的字時，才會按 Return
 - 密碼框不碰
 - 你一碰鍵盤或滑鼠，它就放手：打字後等 3 秒，點滑鼠後約 1 秒就繼續
 - 自己不錄音、不存檔、不連網，只看麥克風音量大小；聽寫由 Claude 處理
@@ -186,7 +185,6 @@ swiftc -O handsfree.swift -o handsfree
 - `--pause 1.5`：停幾秒算講完，0.8 到 10 秒
 - `--turns`：電腦朗讀回覆時先不聽，朗讀完換你。朗讀程式要在朗讀時把麥克風音量調到 0
 - `--on`：一打開就開始聽
-- `--forget`：忘掉每個地方「只打字／自動送出」的選擇
 - `--selftest`：跑內建的模擬測試
 
 ## 歡迎回饋

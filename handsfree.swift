@@ -3,8 +3,8 @@
 //
 // How: holds right Command (Claude's dictation key) for you, lets go when you pause, waits for the text, presses Return.
 // 做法：替你按住右 Command（Claude 的聽寫鍵），你停下來就放開，等字進對話框再按 Return。
-// Works where you tapped: Claude sends by itself; any other app or website asks once, and only types unless you say yes.
-// 在哪裡碰就在哪裡聽：Claude 會自動送出；別的 App 或網站第一次會問，沒答應就只打字不送出。
+// Works where you tapped: click a text box in any app, tap, and it types and sends there. Go elsewhere and it pauses.
+// 在哪裡碰就在哪裡聽：哪個 App 的打字框都行，講完就送出；你切走它就停。
 // Safety: presses Return only when that same place is frontmost, a text box is focused and new text has arrived.
 // 安全：只在同一個地方最前面、游標在打字框、真的有新的字時才按 Return。不錄音、不存檔、不連網，只看音量大小。
 import AppKit
@@ -19,7 +19,6 @@ setvbuf(stdout, nil, _IONBF, 0)
 // --turns      電腦朗讀時先不聽，朗讀完換你（朗讀程式要在朗讀時把麥克風音量調到 0）
 //              stay quiet while your text-to-speech is speaking (it must set mic volume to 0 while speaking)
 // --on         一打開就開始聽 start listening right away
-// --forget     忘掉哪些地方要自動送出，下次重新問 forget which places may send
 // --debug      印出每一段的音量 print levels
 let turnsByDefault = false
 let args = CommandLine.arguments
@@ -47,8 +46,8 @@ struct Brain {
     enum S { case off, idle, hold, wait, rest }  // rest＝已送出，等電腦回完話（--turns）
     var s = S.off
     var resumeAt = 0.0, since = 0.0, lastLoud = 0.0, loudTime = 0.0, lastT = 0.0, lastSpeech = 0.0
-    var floor = 0.0015, before = 0, seen = 0, changedAt = -1.0, send = true
-    var quiet = 2.5, turns = true, autoSend = true, heard = false, minLoud = 0.004
+    var floor = 0.0015, before = "", seen = "", changedAt = -1.0, send = true
+    var quiet = 2.5, turns = true, typed = false, heard = false, minLoud = 0.004
 
     mutating func toggle(_ t: Double) -> [Act] {
         if s == .rest { s = .idle; resumeAt = t; lastSpeech = t; return [] }  // 等不及想先講：碰一下就聽
@@ -60,8 +59,10 @@ struct Brain {
         let a: [Act] = s == .hold ? [.up] : []
         s = .idle; resumeAt = t + (click ? 0.8 : 3); return a  // 點滑鼠多半是要回來講話，不用等 3 秒
     }
-    // box：打字框現在幾個字；讀不到或游標不在打字框＝nil
-    mutating func tick(_ t: Double, level: Double, front: Bool, hush: Bool = false, box: () -> Int?) -> [Act] {
+    // Claude 在別的 App 裡是用模擬按鍵把字打進去的：不是使用者碰鍵盤，是字到了
+    mutating func claudeTyped(_ t: Double) { if s == .wait { typed = true; changedAt = t } }
+    // box：打字框現在的字（有些網站空的時候會放灰色提示字，所以看「有沒有變」，不看變長多少）；讀不到或游標不在打字框＝nil
+    mutating func tick(_ t: Double, level: Double, front: Bool, hush: Bool = false, box: () -> String?) -> [Act] {
         let dt = min(0.2, t - lastT); lastT = t
         switch s {
         case .off: return []
@@ -82,7 +83,7 @@ struct Brain {
             if hush && !spoke { s = .idle; resumeAt = t + 0.5; return [.up] }  // 換電腦講，先放手
             let done = spoke && (hush || t - lastLoud > quiet)
             if done || (spoke && t - since > 110) {  // Claude 一次最多聽 2 分鐘，太長先收字、下一段再送
-                send = done; s = .wait; since = t; seen = before; changedAt = -1; return [.up]
+                send = done; s = .wait; since = t; seen = before; changedAt = -1; typed = false; return [.up]
             }
             if t - since > 100 { s = .idle; resumeAt = t + 0.6; return [.up] }
             return []
@@ -94,8 +95,7 @@ struct Brain {
         case .wait:
             if !front { s = .idle; resumeAt = t + 0.5; return [] }
             if let n = box(), n != seen { seen = n; changedAt = t }
-            if changedAt >= 0, seen > before, t - changedAt > 0.6 {
-                send = send && autoSend
+            if changedAt >= 0, (typed || (!seen.isEmpty && seen != before)), t - changedAt > 0.6 {
                 if send && turns { s = .rest; heard = false; since = t; return [.enter] }
                 s = .idle; resumeAt = t + 0.3; return send ? [.enter] : []
             }
@@ -108,15 +108,16 @@ struct Brain {
 func selftest() {
     var bad = 0
     // 跑一段：levels(t) 給音量；放開 1 秒後字進框；回傳發生的事
-    func run(_ sec: Double, turns: Bool = true, sends: Bool = true, touch: Double = -1, front: @escaping (Double) -> Bool = { _ in true }, hush: @escaping (Double) -> Bool = { $0 > 9 && $0 < 11 }, box ok: Bool = true, text: Bool = true, _ lv: (Double) -> Double) -> [Act] {
-        var b = Brain(); b.turns = turns; b.autoSend = sends
+    func run(_ sec: Double, turns: Bool = true, touch: Double = -1, front: @escaping (Double) -> Bool = { _ in true }, hush: @escaping (Double) -> Bool = { $0 > 9 && $0 < 11 }, box ok: Bool = true, text: Bool = true, hint: String = "", typing: Double = -1, _ lv: (Double) -> Double) -> [Act] {
+        var b = Brain(); b.turns = turns
         var out: [Act] = [], chars = 0, upAt = -1.0, touched = false, spoke = false
         _ = b.toggle(0)
         var t = 0.0
         while t < sec {
             if upAt >= 0, t - upAt > 1 { if text && spoke { chars += 10 }; upAt = -1; spoke = false }
             if lv(t) > 0.007 { spoke = true }
-            var a = b.tick(t, level: lv(t), front: front(t), hush: hush(t)) { ok ? chars : nil }
+            var a = b.tick(t, level: lv(t), front: front(t), hush: hush(t)) { ok ? (chars == 0 ? hint : String(repeating: "x", count: chars)) : nil }
+            if typing >= 0, t >= typing, t < typing + 0.5 { b.claudeTyped(t) }
             if touch >= 0, t >= touch, !touched { touched = true; a += b.userTouched(t) }
             for x in a { out.append(x); if x == .up { upAt = t }; if x == .enter { chars = 0 } }
             t += 0.05
@@ -127,11 +128,12 @@ func selftest() {
     for (click, wait) in [(true, 1.0), (false, 3.2)] {
         var b = Brain(); _ = b.toggle(0); _ = b.userTouched(0, click: click)
         var t = 0.0, at = -1.0
-        while t < 5, at < 0 { if b.tick(t, level: 0, front: true, box: { 0 }).contains(.down) { at = t }; t += 0.05 }
+        while t < 5, at < 0 { if b.tick(t, level: 0, front: true, box: { "" }).contains(.down) { at = t }; t += 0.05 }
         ok(click ? L("clicking back listens within a second", "點一下滑鼠，一秒內就聽") : L("typing waits 3 seconds", "打字後等 3 秒"), at >= 0 && at <= wait && (click || at >= 2.9), [])
     }
     let talk = { (a: Double, b: Double) in { (t: Double) -> Double in t > a && t < b ? 0.08 : 0.0015 } }
-    let ro = run(12, sends: false, hush: { _ in false }, talk(1, 3)); ok(L("type only: text arrives, no Return, keeps listening", "只打字：字進來、不按送出、繼續聽"), ro == [.down, .up, .down], ro)
+    let rk = run(8.2, hush: { _ in false }, text: false, typing: 6, talk(1, 3)); ok(L("Claude typing into another app counts as text", "Claude 在別的 App 打字，打完就送"), rk.starts(with: [.down, .up, .enter]), rk)
+    let rh = run(8, hush: { _ in false }, hint: String(repeating: "h", count: 40), talk(1, 3)); ok(L("grey hint text in an empty box still sends", "空框裡有灰色提示字，照樣送出"), rh.starts(with: [.down, .up, .enter]), rh)
     var r = run(8, talk(1, 3)); ok(L("--turns: a short break after sending", "--turns：送出後先停一下"), r == [.down, .up, .enter], r)
     r = run(14, hush: { $0 > 7.5 && $0 < 10 }, talk(1, 3)); ok(L("--turns: listens again after the reply is read out", "--turns：朗讀完才再聽"), r == [.down, .up, .enter, .down], r)
     r = run(20, hush: { $0 > 16 && $0 < 18 }, talk(1, 3)); ok(L("--turns: you can keep talking while it is busy", "--turns：它在忙的時候麥克風還是你的，它開口才放手"), r == [.down, .up, .enter, .down, .up, .down], r)
@@ -161,6 +163,13 @@ func post(_ key: CGKeyCode, _ down: Bool, flags: CGEventFlags, modifier: Bool = 
     e.flags = flags; e.setIntegerValueField(.eventSourceUserData, value: mine); e.post(tap: .cghidEventTap)
 }
 var held = false
+func isClaude(_ pid: pid_t) -> Bool {
+    guard pid > 0 else { return false }
+    if NSRunningApplication(processIdentifier: pid)?.bundleIdentifier?.hasPrefix(claudeID) == true { return true }
+    guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: claudeID).first?.bundleURL?.path else { return false }
+    var buf = [CChar](repeating: 0, count: 4096)  // 它的小幫手程式也算
+    return proc_pidpath(pid, &buf, 4096) > 0 && String(cString: buf).hasPrefix(app + "/")
+}
 func command(_ down: Bool) {
     held = down
     post(54, down, flags: down ? CGEventFlags(rawValue: CGEventFlags.maskCommand.rawValue | 0x10) : [], modifier: true)
@@ -170,9 +179,9 @@ func attr(_ e: AXUIElement, _ k: String) -> CFTypeRef? {
     return AXUIElementCopyAttributeValue(e, k as CFString, &v) == .success ? v : nil
 }
 // 現在在哪裡：一般 App 看 App，瀏覽器看網站（同一個瀏覽器裡，聊天和寄信是兩回事）
-struct Place: Equatable { let key: String, name: String, known: Bool }
+struct Place: Equatable { let key: String, name: String }
 let claudeID = "com.anthropic.claudefordesktop"
-let claudePlace = Place(key: claudeID, name: "Claude", known: true)
+let claudePlace = Place(key: claudeID, name: "Claude")
 let browsers: Set = ["com.google.Chrome", "com.apple.Safari", "org.mozilla.firefox", "com.microsoft.edgemac", "com.brave.Browser", "company.thebrowser.Browser", "com.vivaldi.Vivaldi", "com.operasoftware.Opera"]
 func host() -> String? {  // 游標所在網頁的網站；看不出來＝nil
     guard var e = focused() else { return nil }
@@ -187,9 +196,9 @@ func here() -> Place? {
     guard let a = NSWorkspace.shared.frontmostApplication, a.processIdentifier != getpid(), let id = a.bundleIdentifier else { return nil }
     if id == claudeID { return claudePlace }
     let name = a.localizedName ?? id
-    guard browsers.contains(id) else { return Place(key: id, name: name, known: true) }
-    guard let h = host() else { return Place(key: id + "|?", name: name, known: false) }
-    return Place(key: id + "|" + h, name: h, known: true)
+    guard browsers.contains(id) else { return Place(key: id, name: name) }
+    guard let h = host() else { return Place(key: id + "|?", name: name) }
+    return Place(key: id + "|" + h, name: h)
 }
 var axReady: pid_t = 0
 func focused() -> AXUIElement? {
@@ -201,10 +210,10 @@ func focused() -> AXUIElement? {
     guard let f = attr(a, kAXFocusedUIElementAttribute), CFGetTypeID(f) == AXUIElementGetTypeID() else { return nil }
     return (f as! AXUIElement)
 }
-func boxChars() -> Int? {
+func boxText() -> String? {
     guard let e = focused(), let role = attr(e, kAXRoleAttribute) as? String, [kAXTextAreaRole, kAXTextFieldRole, kAXComboBoxRole].contains(role) else { return nil }
     if attr(e, kAXSubroleAttribute) as? String == kAXSecureTextFieldSubrole { return nil }  // 密碼框不碰
-    return (attr(e, kAXValueAttribute) as? String ?? "").count
+    return attr(e, kAXValueAttribute) as? String ?? ""
 }
 
 // 朗讀程式講話時把麥克風音量調到 0，講完調回來 → 用這個知道輪到誰
@@ -238,19 +247,18 @@ func claudeListening() -> Bool? {  // nil＝這版 macOS 看不到
     }
     return false
 }
-if args.contains("--forget") { saved.removeObject(forKey: "send"); print(L("✔ Forgotten", "✔ 忘掉了，下次會重新問")); exit(0) }
 if args.contains("--probe") { for _ in 0..<40 { print(claudeListening() as Any); usleep(100_000) }; exit(0) }
 
 // ---------- 主程式 ----------
 final class App: NSObject, NSApplicationDelegate {
-    var brain: Brain = { var b = Brain(); b.quiet = pause; b.turns = turns; return b }(), level = 0.0, boxAt = -1.0, boxVal: Int?, shiftAt = -1.0, tap: CFMachPort?, lastWarn = "", peak = 0.0, meterAt = 0.0, hush = false, hushAt = 0.0, target = claudePlace, place: Place?, placeAt = -1.0, asking = false, ready = false, downAt = 0.0
+    var brain: Brain = { var b = Brain(); b.quiet = pause; b.turns = turns; return b }(), level = 0.0, boxAt = -1.0, boxVal: String?, shiftAt = -1.0, tap: CFMachPort?, lastWarn = "", peak = 0.0, meterAt = 0.0, hush = false, hushAt = 0.0, target = claudePlace, tapped: Set<String> = [claudeID], place: Place?, placeAt = -1.0, ready = false, downAt = 0.0
     let awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "listening")  // 不讓 macOS 把背景的它放慢
     let engine = AVAudioEngine(), item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     func now() -> Double { ProcessInfo.processInfo.systemUptime }
     func say(_ s: String) { if s != lastWarn { lastWarn = s; print((args.contains("--debug") ? String(format: "%.2f ", now()) : "") + s) } }
 
     func applicationDidFinishLaunching(_ n: Notification) {
-        guard isApp else { item.button?.target = self; item.button?.action = #selector(flip); start(); return }
+        guard isApp else { makeMenu(); start(); return }
         takeLock(); makeMenu(); draw()
         if AXIsProcessTrusted() { start(); return }
         item.button?.title = L("⚠️ needs permission", "⚠️ 要開權限")
@@ -292,7 +300,6 @@ final class App: NSObject, NSApplicationDelegate {
         let p = NSMenu(), pi = NSMenuItem(title: L("Send after a pause of", "停多久就送出"), action: nil, keyEquivalent: "")
         for x in [15, 25, 40] { add(p, L("\(Double(x) / 10) seconds", "\(Double(x) / 10) 秒"), #selector(setPause(_:)), tag: x, on: abs(brain.quiet * 10 - Double(x)) < 0.5) }
         pi.submenu = p; menu.addItem(pi)
-        if target != claudePlace, target.known { add(menu, L("Send automatically in \(target.name)", "在「\(target.name)」自動送出"), #selector(setSend), on: brain.autoSend) }
         add(menu, L("Wait while replies are read aloud", "電腦朗讀回覆時先不聽"), #selector(setTurns), on: brain.turns)
         menu.addItem(.separator())
         add(menu, L("Quit", "結束"), #selector(quit))
@@ -300,10 +307,6 @@ final class App: NSObject, NSApplicationDelegate {
     }
     @objc func menuFlip() { if tap != nil, timer != nil { flip() } }
     @objc func setPause(_ i: NSMenuItem) { brain.quiet = Double(i.tag) / 10; saved.set(brain.quiet, forKey: "pause"); makeMenu() }
-    @objc func setSend() {
-        brain.autoSend.toggle(); var d = saved.dictionary(forKey: "send") as? [String: Bool] ?? [:]
-        d[target.key] = brain.autoSend; saved.set(d, forKey: "send"); makeMenu()
-    }
     @objc func setTurns() { brain.turns.toggle(); saved.set(brain.turns, forKey: "turns"); makeMenu() }
     @objc func quit() { NSApp.terminate(nil) }
     var timer: Timer?
@@ -338,7 +341,16 @@ final class App: NSObject, NSApplicationDelegate {
         do { try engine.start() } catch { print(L("✘ Microphone failed: ", "✘ 麥克風開不起來：") + "\(error.localizedDescription)") }
     }
     func draw() {
-        item.button?.title = brain.s == .off ? L("🎙️ off", "🎙️關") : brain.s == .hold && ready ? L("🔴 on", "🔴在聽") : hush ? L("🔵 speaking", "🔵電腦在講") : brain.s == .rest ? L("🔵 waiting", "🔵等電腦回") : L("🟡 …", "🟡等一下")
+        let title: String
+        if brain.s == .off { title = L("🎙️ off", "🎙️關") }
+        else if brain.s == .hold { if ready { return }; title = L("🟡 …", "🟡等一下") }
+        else if hush { title = L("🔵 speaking", "🔵電腦在講") }
+        else if brain.s == .wait { title = L("🟡 sending", "🟡送出中") }
+        else if brain.s == .rest { title = L("🔵 waiting", "🔵等電腦回") }
+        else if now() < brain.resumeAt + 0.4 { title = L("🟡 …", "🟡等一下") }
+        else if place != target { title = L("⚪️ paused: tap right Shift here", "⚪️暫停：在這裡碰右 Shift") }
+        else { title = L("🟡 click the text box", "🟡點一下打字框") }
+        if item.button?.title != title { item.button?.title = title }
     }
     func run(_ acts: [Act]) {
         for a in acts {
@@ -357,42 +369,27 @@ final class App: NSObject, NSApplicationDelegate {
         draw()
     }
     @objc func flip() {
-        if asking { return }
         let p = here()
-        if let p, brain.s == .off || p != target {  // 開始，或在別的地方碰：搬到這裡聽
-            guard brain.s == .off || boxChars() != nil else { stop(); return }
-            guard let send = maySend(p) else { return }
+        if let p, brain.s == .off || !tapped.contains(p.key) {  // 開始，或在別的地方碰：搬到這裡聽
+            guard brain.s == .off || boxText() != nil else { stop(); return }
+            let was = brain.s == .off ? [] : tapped
             if brain.s != .off { stop() }
-            target = p; brain.autoSend = send; if isApp { makeMenu() }
-            if p != claudePlace { say(send ? L("📍 \(p.name): types and sends", "📍 \(p.name)：打字，自動送出") : L("📍 \(p.name): types only", "📍 \(p.name)：只打字，不送出")) }
+            target = p; tapped = was.union([p.key, claudeID])  // 碰過的地方都記得，關掉才忘；回 Claude 一定會聽
+            if p != claudePlace { say("📍 \(p.name)") }
         }
         let acts = brain.toggle(now()); mic(brain.s != .off)
         say(brain.s == .off ? L("🎙️ Off", "🎙️ 關掉了") : L("🟡 On", "🟡 打開了")); run(acts)
     }
     func stop() { while brain.s != .off { run(brain.toggle(now())) }; mic(false); say(L("🎙️ Off", "🎙️ 關掉了")); draw() }
-    // 這個地方講完要不要自動送出：Claude 要；別的地方第一次問；看不出是哪個網站就只打字
-    func maySend(_ p: Place) -> Bool? {
-        if p == claudePlace { return true }
-        if !p.known { return false }
-        if let v = (saved.dictionary(forKey: "send") as? [String: Bool])?[p.key] { return v }
-        asking = true; defer { asking = false }
-        let app = NSWorkspace.shared.frontmostApplication
-        let no = popup(L("Use it in \(p.name)?", "要在「\(p.name)」用嗎？"),
-                       L("Type only: your words appear and you send them yourself.\nSend too: presses Return after each pause. Pick this only for AI chats. Where real people read it, a misheard word goes out right away.",
-                         "只打字：字會出現，你自己按送出。\n也自動送出：每次停下來就按 Return。只建議用在跟 AI 聊天；對方是真人的話，聽錯的字也會馬上送出去。"),
-                       [L("Type only", "只打字"), L("Send too", "也自動送出")])
-        var d = saved.dictionary(forKey: "send") as? [String: Bool] ?? [:]
-        d[p.key] = !no; saved.set(d, forKey: "send"); app?.activate()
-        return !no
-    }
     func tick() {
         let t = now()
         if brain.s != .off, t - placeAt > 0.2 { placeAt = t; place = here() }
+        if brain.s == .idle, let p = place, p != target, tapped.contains(p.key) { target = p }
         let front = brain.s != .off && place == target
-        let was = brain.s, text = item.button?.title
+        let was = brain.s
         peak = max(peak, level)
         if was == .hold, !ready, t - downAt > (claudeListening().map { $0 ? 0.05 : 3 } ?? 0.7) {
-            ready = true; say(L("🔴 Listening", "🔴 在聽")); draw()
+            ready = true; meterAt = 0; say(L("🔴 Listening", "🔴 在聽"))
         }
         if was == .hold, ready, t - meterAt > 0.3 {  // 選單列的音量格：看得到它有沒有聽到你
             meterAt = t
@@ -404,12 +401,16 @@ final class App: NSObject, NSApplicationDelegate {
             if h != hush { hush = h; if brain.s != .off { say(h ? L("🔵 Mic muted, waiting", "🔵 電腦在講話，先放手") : L("🔵 Your turn", "🔵 電腦講完了，換你")) } }
         }
         run(brain.tick(t, level: level, front: front, hush: hush) {
-            if t - self.boxAt > 0.2 { self.boxAt = t; self.boxVal = boxChars() }
+            if t - self.boxAt > 0.2 {
+                self.boxAt = t; let v = boxText()
+                if args.contains("--debug"), v?.count != self.boxVal?.count { print(String(format: "%.2f 框裡 %@ 字", t, v.map { "\($0.count)" } ?? "讀不到")) }  // 只印字數
+                self.boxVal = v
+            }
             return self.boxVal
         })
         if brain.s == .idle, !hush, t > brain.resumeAt + 1.5 { say(front ? L("🟡 Click the message box", "🟡 請點一下對話框") : L("🟡 Another app is in front, not listening", "🟡 切到別的 App，先不聽")) }
-        if was != brain.s, text != nil { draw() }
-        if was == .wait, brain.s == .idle, brain.changedAt < 0 { say(L("⚠️ Heard you, but no text arrived", "⚠️ 有聽到聲音，但字沒有進來")) }
+        draw()
+        if was == .wait, brain.s == .idle, brain.changedAt < 0, front { say(L("⚠️ Heard you, but no text arrived", "⚠️ 有聽到聲音，但字沒有進來")) }
     }
     func onEvent(_ type: CGEventType, _ e: CGEvent) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { if let tap { CGEvent.tapEnable(tap: tap, enable: true) }; return Unmanaged.passUnretained(e) }
@@ -424,6 +425,9 @@ final class App: NSObject, NSApplicationDelegate {
         if type != .flagsChanged && held {  // 我正按著 Command，你打的字不可以變成快速鍵（例如 Q 變成結束）
             e.flags = CGEventFlags(rawValue: e.flags.rawValue & ~(CGEventFlags.maskCommand.rawValue | 0x10))
         }
+        let from = pid_t(e.getIntegerValueField(.eventSourceUnixProcessID))  // 0＝真的鍵盤滑鼠
+        if args.contains("--debug"), brain.s == .hold || brain.s == .wait { print(String(format: "%.2f ✋ %@ type=%d pid=%d", now(), isClaude(from) ? "Claude 打字" : "你碰了", type.rawValue, from)) }
+        if isClaude(from) { brain.claudeTyped(now()); return Unmanaged.passUnretained(e) }
         let acts = brain.userTouched(now(), click: type == .leftMouseDown || type == .rightMouseDown)
         if !acts.isEmpty { run(acts) }
         return Unmanaged.passUnretained(e)
