@@ -18,7 +18,7 @@ It helps me say things I used to skip.
 
 ### Download the app
 
-Works with your own Claude account. Per Anthropic, Quick write is in beta on Free, Pro, Max and Ultra, and not on Team or Enterprise yet. You need macOS 14 or later.
+Works with your own Claude account. Per Anthropic, Quick write is in beta on Free, Pro, Max and Ultra, and not on Team or Enterprise yet. I have only tested it on Max. You need macOS 14 or later.
 
 1. Download the zip from [Releases](https://github.com/kirinmok/claude-handsfree/releases/latest), unzip it, and move **Handsfree for Claude** to Applications
 2. Open it. macOS will block it the first time, because I don't have a paid Apple developer account. If you're fine with that, go to **System Settings > Privacy & Security** and click **Open Anyway**
@@ -107,7 +107,7 @@ Claude 桌面版的聽寫很準，但要一直壓著按鍵，講完還要自己�
 
 ### 下載 App
 
-用你自己的 Claude 帳號就能用。官方說明：Quick write 目前是測試版，Free、Pro、Max、Ultra 都有，Team 和 Enterprise 還沒有。需要 macOS 14 以上。
+用你自己的 Claude 帳號就能用。官方說明：Quick write 目前是測試版，Free、Pro、Max、Ultra 都有，Team 和 Enterprise 還沒有。我自己只試過 Max。需要 macOS 14 以上。
 
 1. 到 [Releases](https://github.com/kirinmok/claude-handsfree/releases/latest) 下載 zip，解壓縮，把 **Handsfree for Claude** 拖進「應用程式」
 2. 打開它。第一次 macOS 會擋，因為我沒有付費的 Apple 開發者帳號。你可以接受的話，到**系統設定 > 隱私權與安全性**按**強制打開**
