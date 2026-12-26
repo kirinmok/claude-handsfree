@@ -34,7 +34,8 @@ cat > "$T/e.plist" <<P
 P
 # hardened runtime：不讓別的程式塞東西進來借用權限；只開麥克風
 codesign --force --options runtime --entitlements "$T/e.plist" -s - "$T/$NAME.app"
-codesign -dv "$T/$NAME.app" 2>&1 | grep -q 'flags=.*runtime' || { echo "✘ 沒有 hardened runtime，停"; exit 1; }
+INFO="$(codesign -dv "$T/$NAME.app" 2>&1)"
+[[ "$INFO" == *runtime* ]] || { echo "✘ 沒有 hardened runtime，停"; exit 1; }
 codesign --verify --strict "$T/$NAME.app"
 "$A/MacOS/handsfree" --selftest | tail -1
 lipo -archs "$A/MacOS/handsfree"
