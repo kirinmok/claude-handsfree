@@ -54,6 +54,16 @@ It holds right Command for you, lets go when you stop talking, waits for the tex
 
 If you use Claude Code in a terminal, look at its built-in `/voice` tap mode first.
 
+## Feedback welcome
+
+This is day one, and I'm still fixing things. If it breaks, feels slow, or cuts you off, please [open an issue](https://github.com/kirinmok/claude-handsfree/issues) and tell me:
+
+- your macOS version and Claude app version
+- what you did, and what happened
+- what the terminal printed (remove anything private first)
+
+"It works on my Mac" helps too. Any language is fine.
+
 If it frees your hands too, a ⭐ would make my day.
 
 ---
@@ -103,6 +113,16 @@ swiftc -O handsfree.swift -o handsfree
 - `--turns`：電腦朗讀回覆時先不聽，朗讀完換你。朗讀程式要在朗讀時把麥克風音量調到 0
 - `--on`：一打開就開始聽
 - `--selftest`：跑內建的模擬測試
+
+## 歡迎回饋
+
+今天才剛做好，還在邊用邊修。壞了、太慢、話講一半就被送出，都歡迎[留言告訴我](https://github.com/kirinmok/claude-handsfree/issues)：
+
+- macOS 和 Claude 的版本
+- 你做了什麼、結果怎樣
+- 終端機印出什麼（私人的內容請先刪掉）
+
+「我這台可以用」也很有幫助，寫中文就好。
 
 ## License
 
