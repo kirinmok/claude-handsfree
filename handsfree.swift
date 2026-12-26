@@ -205,9 +205,12 @@ final class App: NSObject, NSApplicationDelegate {
                          "等一下打開的設定頁面裡，把「輔助使用」的「Handsfree for Claude」打開。它要替你按住聽寫鍵、按送出。\n\n打開後它會自己接著跑，不用重開。"),
                        [L("Open settings", "打開設定"), L("Quit", "結束")])
         guard go else { exit(0) }
+        openSettings()
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { t in if AXIsProcessTrusted() { t.invalidate(); self.start(); self.makeMenu() } }
+    }
+    @objc func openSettings() {
         _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
         if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") { NSWorkspace.shared.open(u) }
-        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { t in if AXIsProcessTrusted() { t.invalidate(); self.start() } }
     }
     func applicationWillTerminate(_ n: Notification) { if held { command(false) } }
     func welcome() {
@@ -224,6 +227,11 @@ final class App: NSObject, NSApplicationDelegate {
         menu.removeAllItems()
         func add(_ m: NSMenu, _ t: String, _ a: Selector, tag: Int = 0, on: Bool = false) {
             let i = NSMenuItem(title: t, action: a, keyEquivalent: ""); i.target = self; i.tag = tag; i.state = on ? .on : .off; m.addItem(i)
+        }
+        if !AXIsProcessTrusted() {  // 還沒有權限時，選單只放用得到的
+            add(menu, L("Open permission settings…", "打開權限設定…"), #selector(openSettings))
+            let tip = NSMenuItem(title: L("Already on? Remove it with “–”, then open this app again", "已經是開的？按「－」移除，再重開這個 App"), action: nil, keyEquivalent: ""); tip.isEnabled = false; menu.addItem(tip)
+            menu.addItem(.separator()); add(menu, L("Quit", "結束"), #selector(quit)); item.menu = menu; return
         }
         add(menu, L("Start / stop (tap right Shift)", "開始／關掉（碰一下右 Shift）"), #selector(menuFlip))
         menu.addItem(.separator())
