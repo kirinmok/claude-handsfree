@@ -185,15 +185,17 @@ struct Place: Equatable { let key: String, name: String }
 let claudeID = "com.anthropic.claudefordesktop"
 let claudePlace = Place(key: claudeID, name: "Claude")
 let browsers: Set = ["com.google.Chrome", "com.apple.Safari", "org.mozilla.firefox", "com.microsoft.edgemac", "com.brave.Browser", "company.thebrowser.Browser", "com.vivaldi.Vivaldi", "com.operasoftware.Opera"]
-func host() -> String? {  // 游標所在網頁的網站；一路到視窗都沒有網頁＝瀏覽器自己的網址列；其他看不出來＝nil
+var hostTrail = ""  // --debug 用：從打字框往外經過哪些元件，不含內容
+func host() -> String? {  // 游標所在網頁的網站；""＝主視窗工具列裡的網址列；其他（對話框、尋找列…）看不出來＝nil
     guard var e = focused() else { return nil }
-    var web = false
+    var bar = false; hostTrail = ""
     for _ in 0..<60 {
-        let role = attr(e, kAXRoleAttribute) as? String
-        if role == "AXWebArea" {
-            if let h = (attr(e, "AXURL") as? URL)?.host { return h }
-        } else if role == kAXWindowRole { return web ? nil : "" }
-        if role == "AXWebArea" { web = true }
+        guard let role = attr(e, kAXRoleAttribute) as? String else { return nil }
+        hostTrail += role + " "
+        if role == "AXWebArea" { return (attr(e, "AXURL") as? URL)?.host.flatMap { $0.isEmpty ? nil : $0 } }
+        if role == kAXSheetRole { return nil }
+        if role == kAXToolbarRole { bar = true }
+        if role == kAXWindowRole { return bar && attr(e, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole ? "" : nil }
         guard let up = attr(e, kAXParentAttribute), CFGetTypeID(up) == AXUIElementGetTypeID() else { return nil }
         e = up as! AXUIElement
     }
@@ -385,6 +387,7 @@ final class App: NSObject, NSApplicationDelegate {
         if p == nil {  // 瀏覽器剛開始要一點時間才讓人看到網頁
             if tries > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.flip(tries: tries - 1, id: id, pid: pid) }; return }
             say(L("⚠️ Can't tell which site this is. Click the text box, then tap again", "⚠️ 認不出是哪個網站，先點一下打字框再碰"))
+            if args.contains("--debug") { print("   \(hostTrail)") }
             if brain.s != .off { stop() }
             return
         }
