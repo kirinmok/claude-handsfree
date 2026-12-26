@@ -1,0 +1,103 @@
+# claude-handsfree
+
+**Tap once, then just talk. Pause, and your message is sent.**
+
+碰一下，就能一直講。講完停一下，自動送出。（[中文說明](#中文)）
+
+A tiny macOS helper for dictation in the Claude desktop app. One Swift file, no dependencies.
+
+> Unofficial personal project, not affiliated with Anthropic.
+
+## Why
+
+Claude's desktop dictation is great, but you hold a key while you talk, then press Return to send.
+I usually want to talk because my hands are busy. Mine were covered in glue.
+
+## Use it
+
+You need macOS, the Claude desktop app with **Settings > Desktop app > Quick write > Dictate anywhere** turned on (default key: right Command), and Xcode Command Line Tools.
+
+```bash
+swiftc -O handsfree.swift -o handsfree
+./handsfree
+```
+
+macOS will ask for Accessibility and Microphone access the first time. The app's own messages are in Traditional Chinese for now.
+
+1. Click Claude's message box
+2. Tap **right Shift**. The menu bar shows 🔴
+3. Talk. Pause for about 1.5 seconds and it sends, then keeps listening
+4. Tap right Shift again to stop. Control+C quits
+
+## What it does
+
+It holds right Command for you, lets go when you stop talking, waits for the text to appear, then presses Return.
+
+- It presses Return only when Claude is in front, the cursor is in a text box, and new text has arrived
+- Touch the keyboard or mouse and it lets go, then resumes after 3 seconds
+- It doesn't record, save or upload anything itself. It only reads the microphone's volume level. Claude does the dictation
+- It turns itself off after 10 minutes of silence
+
+## Before you run it
+
+- While it's on, **anyone talking nearby is transcribed and sent too**. Turn it off around other people
+- There's no confirmation step. Misheard words get sent
+- Accessibility is a powerful permission. It's about 250 lines, so please read the code first
+- Tested on one Mac so far. A Claude update may break it
+
+`./handsfree --selftest` runs the built-in simulations.
+
+If you use Claude Code in a terminal, look at its built-in `/voice` tap mode first.
+
+If it frees your hands too, a ⭐ would make my day.
+
+---
+
+# 中文
+
+## 為什麼做這個
+
+Claude 桌面版的聽寫很準，但要一直壓著按鍵，講完還要自己按送出。
+會想用講的，常常就是因為手沒空。
+
+## 怎麼用
+
+需要：macOS、Claude 桌面版（已打開 Settings > Desktop app > Quick write 的 Dictate anywhere，按鍵用預設的右 Command）、Xcode Command Line Tools。
+
+```bash
+swiftc -O handsfree.swift -o handsfree
+./handsfree
+```
+
+第一次會要求「輔助使用」和「麥克風」權限。
+
+1. 點一下 Claude 的對話框
+2. 碰一下**右 Shift**，選單列出現 🔴在聽
+3. 直接講。停大約 1.5 秒，自動送出，然後繼續聽
+4. 再碰一下右 Shift 關掉。Control＋C 結束程式
+
+## 它做了什麼
+
+替你按住右 Command，聽到你停下來就放開，等字進到對話框再按 Return。
+
+- 只在 Claude 在最前面、游標在打字框、而且真的有新的字時，才會按 Return
+- 你一碰鍵盤或滑鼠，它就放手，3 秒後才繼續
+- 自己不錄音、不存檔、不連網，只看麥克風音量大小；聽寫由 Claude 處理
+- 10 分鐘沒人講話會自己關
+
+## 請先知道
+
+- 打開的時候，旁邊的人講的話也會被聽寫、送出。有別人在請關掉
+- 講錯了也會直接送出，沒有確認
+- 輔助使用是很大的權限。只有兩百多行，請先讀過程式再執行
+- 目前只在一台 Mac 上試過。Claude 改版後可能失效
+
+## 測試
+
+```bash
+./handsfree --selftest
+```
+
+## License
+
+MIT
