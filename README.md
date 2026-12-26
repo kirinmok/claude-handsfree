@@ -4,7 +4,7 @@
 
 碰一下，就能一直講。講完停一下，自動送出。（[中文說明](#中文)）
 
-A tiny macOS helper for dictation in the Claude desktop app. One Swift file, no dependencies.
+A tiny macOS helper for dictation with the Claude desktop app. Works in Claude, and in other apps and websites too. One Swift file, no dependencies.
 
 > Unofficial personal project, not affiliated with Anthropic.
 
@@ -29,6 +29,14 @@ Works with your own Claude account. Per Anthropic, Quick write is in beta on Fre
 Wait for 🔴 before you talk. It lights up once Claude is really listening, so your first words are not lost.
 
 The 🎙️ menu in the menu bar has the pause length and Quit. It uses your own Claude account.
+
+### Use it in other apps
+
+Click a text box in another app or website and tap **right Shift** there. Claude has to be running, because Claude does the dictation.
+
+The first time in each place, it asks: **type only**, or **send too**. Pick "send too" only for AI chats. Where real people read it, a misheard word goes out right away. In a browser, each website is asked separately. If it can't tell which website you're on, it only types.
+
+To move, tap right Shift in the new place. You can change your answer in the 🎙️ menu.
 
 ### Or build it yourself
 
@@ -61,8 +69,9 @@ Don't change any system settings for me. Then give me the command to start it in
 
 It holds right Command for you, lets go when you stop talking, waits for the text to appear, then presses Return.
 
-- It presses Return only when Claude is in front, the cursor is in a text box, and new text has arrived
-- Touch the keyboard or mouse and it lets go, then resumes after 3 seconds
+- It presses Return only in Claude or a place you said yes to, when that place is in front, the cursor is in a text box, and new text has arrived
+- It skips password boxes
+- Touch the keyboard or mouse and it lets go, then resumes 3 seconds after typing, or about 1 second after a click
 - It doesn't record, save or upload anything itself. It only reads the microphone's volume level. Claude does the dictation
 - It turns itself off after 10 minutes of silence
 
@@ -70,7 +79,7 @@ It holds right Command for you, lets go when you stop talking, waits for the tex
 
 - While it's on, **anyone talking nearby is transcribed and sent too**. Turn it off around other people
 - There's no confirmation step. Misheard words get sent
-- Accessibility is a powerful permission. It's one file, under 400 lines, so please read the code first
+- Accessibility is a powerful permission. It's one file, under 450 lines, so please read the code first
 - Tested on one Mac so far. A Claude update may break it
 
 ## Options
@@ -78,6 +87,7 @@ It holds right Command for you, lets go when you stop talking, waits for the tex
 - `--pause 1.5` sends after a shorter (or longer) pause, 0.8 to 10 seconds
 - `--turns` stops listening while your text-to-speech reads a reply. Your TTS must set the microphone volume to 0 while it speaks
 - `--on` starts listening right away
+- `--forget` clears your "type only / send too" answers
 - `--selftest` runs the built-in simulations
 
 If you use Claude Code in a terminal, look at its built-in `/voice` tap mode first.
@@ -119,6 +129,14 @@ Claude 桌面版的聽寫很準，但要一直壓著按鍵，講完還要自己�
 
 右上角 🎙️ 選單可以改停頓秒數、結束程式。用的是你自己的 Claude 帳號。
 
+### 在別的 App 也能用
+
+點一下別的 App 或網站的打字框，在那裡碰一下**右 Shift** 就好。Claude 要開著，因為聽寫是 Claude 做的。
+
+每個地方第一次會問你：**只打字**，還是**也自動送出**。只建議在跟 AI 聊天時選自動送出；對方是真人的話，聽錯的字會馬上送出去。瀏覽器會一個網站一個網站問；看不出是哪個網站時，就只打字。
+
+要換地方，在新的地方碰一下右 Shift。選過的可以從 🎙️ 選單改。
+
 ### 或是自己編譯
 
 需要：macOS、Claude 桌面版（已打開 Settings > Desktop app > Quick write 的 Dictate anywhere，按鍵用預設的右 Command）、Xcode Command Line Tools。
@@ -150,8 +168,9 @@ swiftc -O handsfree.swift -o handsfree
 
 替你按住右 Command，聽到你停下來就放開，等字進到對話框再按 Return。
 
-- 只在 Claude 在最前面、游標在打字框、而且真的有新的字時，才會按 Return
-- 你一碰鍵盤或滑鼠，它就放手，3 秒後才繼續
+- 只在 Claude 或你答應過的地方，而且那裡在最前面、游標在打字框、真的有新的字時，才會按 Return
+- 密碼框不碰
+- 你一碰鍵盤或滑鼠，它就放手：打字後等 3 秒，點滑鼠後約 1 秒就繼續
 - 自己不錄音、不存檔、不連網，只看麥克風音量大小；聽寫由 Claude 處理
 - 10 分鐘沒人講話會自己關
 
@@ -159,7 +178,7 @@ swiftc -O handsfree.swift -o handsfree
 
 - 打開的時候，旁邊的人講的話也會被聽寫、送出。有別人在請關掉
 - 講錯了也會直接送出，沒有確認
-- 輔助使用是很大的權限。只有一個檔、不到四百行，請先讀過程式再執行
+- 輔助使用是很大的權限。只有一個檔、不到 450 行，請先讀過程式再執行
 - 目前只在一台 Mac 上試過。Claude 改版後可能失效
 
 ## 選項
@@ -167,6 +186,7 @@ swiftc -O handsfree.swift -o handsfree
 - `--pause 1.5`：停幾秒算講完，0.8 到 10 秒
 - `--turns`：電腦朗讀回覆時先不聽，朗讀完換你。朗讀程式要在朗讀時把麥克風音量調到 0
 - `--on`：一打開就開始聽
+- `--forget`：忘掉每個地方「只打字／自動送出」的選擇
 - `--selftest`：跑內建的模擬測試
 
 ## 歡迎回饋
