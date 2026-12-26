@@ -185,10 +185,15 @@ struct Place: Equatable { let key: String, name: String }
 let claudeID = "com.anthropic.claudefordesktop"
 let claudePlace = Place(key: claudeID, name: "Claude")
 let browsers: Set = ["com.google.Chrome", "com.apple.Safari", "org.mozilla.firefox", "com.microsoft.edgemac", "com.brave.Browser", "company.thebrowser.Browser", "com.vivaldi.Vivaldi", "com.operasoftware.Opera"]
-func host() -> String? {  // 游標所在網頁的網站；看不出來＝nil
+func host() -> String? {  // 游標所在網頁的網站；一路到視窗都沒有網頁＝瀏覽器自己的網址列；其他看不出來＝nil
     guard var e = focused() else { return nil }
+    var web = false
     for _ in 0..<60 {
-        if attr(e, kAXRoleAttribute) as? String == "AXWebArea", let u = attr(e, "AXURL") as? URL, let h = u.host { return h }
+        let role = attr(e, kAXRoleAttribute) as? String
+        if role == "AXWebArea" {
+            if let h = (attr(e, "AXURL") as? URL)?.host { return h }
+        } else if role == kAXWindowRole { return web ? nil : "" }
+        if role == "AXWebArea" { web = true }
         guard let up = attr(e, kAXParentAttribute), CFGetTypeID(up) == AXUIElementGetTypeID() else { return nil }
         e = up as! AXUIElement
     }
@@ -200,7 +205,7 @@ func here() -> Place? {
     let name = a.localizedName ?? id
     guard browsers.contains(id) else { return Place(key: id, name: name) }
     guard let h = host() else { return nil }  // 看不出是哪個網站就當不認得，不聽也不送
-    return Place(key: id + "|" + h, name: h)
+    return Place(key: id + "|" + h, name: h.isEmpty ? L("\(name) address bar", "\(name) 網址列") : h)
 }
 var axReady: pid_t = 0
 func focused() -> AXUIElement? {
