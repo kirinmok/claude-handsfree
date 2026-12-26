@@ -34,7 +34,7 @@ The 🎙️ menu in the menu bar has the pause length and Quit. It uses your own
 
 Click a text box in another app or website and tap **right Shift** there. Claude has to be running, because Claude does the dictation.
 
-It types and sends there, the same as in Claude. I have tried it in the ChatGPT and Muse apps so far. Other apps and websites should work, but I haven't tested them. If you switch to another app or website, it pauses. Tap right Shift once in each place you want to use. It remembers them until you turn it off, so you can go back and forth. Claude itself is always remembered.
+It types and sends there, the same as in Claude. I have tried it in the ChatGPT and Muse apps, and on Facebook and Google Search in the browser. Others should work, but I haven't tested them. If you switch to another app or website, it pauses. Tap right Shift once in each place you want to use. It remembers them until you turn it off, so you can go back and forth. Claude itself is always remembered.
 
 **Be careful in chats with real people.** A misheard word goes out right away.
 
@@ -132,7 +132,7 @@ Claude 桌面版的聽寫很準，但要一直壓著按鍵，講完還要自己�
 
 點一下別的 App 或網站的打字框，在那裡碰一下**右 Shift** 就好。Claude 要開著，因為聽寫是 Claude 做的。
 
-跟在 Claude 一樣，講完就送出。目前試過 ChatGPT 和 Muse 的 App；其他 App 和網站應該也可以，但我還沒試。你切到別的 App 或網站，它就先停。想用的地方，各碰一次右 Shift。關掉之前它都記得，來回切換不用重碰；回到 Claude 一定會聽。
+跟在 Claude 一樣，講完就送出。目前試過 ChatGPT 和 Muse 的 App，還有瀏覽器裡的 Facebook 和 Google 搜尋；其他的應該也可以，但我還沒試。你切到別的 App 或網站，它就先停。想用的地方，各碰一次右 Shift。關掉之前它都記得，來回切換不用重碰；回到 Claude 一定會聽。
 
 **跟真人聊天時要小心**，聽錯的字會馬上送出去。
 

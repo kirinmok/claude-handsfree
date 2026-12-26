@@ -94,8 +94,9 @@ struct Brain {
             return []
         case .wait:
             if !front { s = .idle; resumeAt = t + 0.5; return [] }
-            if let n = box(), n != seen { seen = n; changedAt = t }
-            if changedAt >= 0, (typed || (!seen.isEmpty && seen != before)), t - changedAt > 0.6 {
+            let n = box()  // 讀不到（游標跑掉、密碼框）就不送
+            if let n, n != seen { seen = n; changedAt = t }
+            if n != nil, changedAt >= 0, (typed || (!seen.isEmpty && seen != before)), t - changedAt > 0.6 {
                 if send && turns { s = .rest; heard = false; since = t; return [.enter] }
                 s = .idle; resumeAt = t + 0.3; return send ? [.enter] : []
             }
@@ -108,7 +109,7 @@ struct Brain {
 func selftest() {
     var bad = 0
     // 跑一段：levels(t) 給音量；放開 1 秒後字進框；回傳發生的事
-    func run(_ sec: Double, turns: Bool = true, touch: Double = -1, front: @escaping (Double) -> Bool = { _ in true }, hush: @escaping (Double) -> Bool = { $0 > 9 && $0 < 11 }, box ok: Bool = true, text: Bool = true, hint: String = "", typing: Double = -1, _ lv: (Double) -> Double) -> [Act] {
+    func run(_ sec: Double, turns: Bool = true, touch: Double = -1, front: @escaping (Double) -> Bool = { _ in true }, hush: @escaping (Double) -> Bool = { $0 > 9 && $0 < 11 }, box ok: Bool = true, text: Bool = true, hint: String = "", typing: Double = -1, boxUntil: Double = .infinity, _ lv: (Double) -> Double) -> [Act] {
         var b = Brain(); b.turns = turns
         var out: [Act] = [], chars = 0, upAt = -1.0, touched = false, spoke = false
         _ = b.toggle(0)
@@ -116,7 +117,7 @@ func selftest() {
         while t < sec {
             if upAt >= 0, t - upAt > 1 { if text && spoke { chars += 10 }; upAt = -1; spoke = false }
             if lv(t) > 0.007 { spoke = true }
-            var a = b.tick(t, level: lv(t), front: front(t), hush: hush(t)) { ok ? (chars == 0 ? hint : String(repeating: "x", count: chars)) : nil }
+            var a = b.tick(t, level: lv(t), front: front(t), hush: hush(t)) { ok && t < boxUntil ? (chars == 0 ? hint : String(repeating: "x", count: chars)) : nil }
             if typing >= 0, t >= typing, t < typing + 0.5 { b.claudeTyped(t) }
             if touch >= 0, t >= touch, !touched { touched = true; a += b.userTouched(t) }
             for x in a { out.append(x); if x == .up { upAt = t }; if x == .enter { chars = 0 } }
@@ -133,6 +134,7 @@ func selftest() {
     }
     let talk = { (a: Double, b: Double) in { (t: Double) -> Double in t > a && t < b ? 0.08 : 0.0015 } }
     let rk = run(8.2, hush: { _ in false }, text: false, typing: 6, talk(1, 3)); ok(L("Claude typing into another app counts as text", "Claude 在別的 App 打字，打完就送"), rk.starts(with: [.down, .up, .enter]), rk)
+    let rg = run(12, hush: { _ in false }, text: false, typing: 6, boxUntil: 5.6, talk(1, 3)); ok(L("cursor left the text box: no Return", "游標不在打字框就不送"), !rg.contains(.enter), rg)
     let rh = run(8, hush: { _ in false }, hint: String(repeating: "h", count: 40), talk(1, 3)); ok(L("grey hint text in an empty box still sends", "空框裡有灰色提示字，照樣送出"), rh.starts(with: [.down, .up, .enter]), rh)
     var r = run(8, talk(1, 3)); ok(L("--turns: a short break after sending", "--turns：送出後先停一下"), r == [.down, .up, .enter], r)
     r = run(14, hush: { $0 > 7.5 && $0 < 10 }, talk(1, 3)); ok(L("--turns: listens again after the reply is read out", "--turns：朗讀完才再聽"), r == [.down, .up, .enter, .down], r)
@@ -197,7 +199,7 @@ func here() -> Place? {
     if id == claudeID { return claudePlace }
     let name = a.localizedName ?? id
     guard browsers.contains(id) else { return Place(key: id, name: name) }
-    guard let h = host() else { return Place(key: id + "|?", name: name) }
+    guard let h = host() else { return nil }  // 看不出是哪個網站就當不認得，不聽也不送
     return Place(key: id + "|" + h, name: h)
 }
 var axReady: pid_t = 0
@@ -361,15 +363,22 @@ final class App: NSObject, NSApplicationDelegate {
                 if args.contains("--debug") { print(String(format: "   （這段最大聲 %.4f，背景 %.4f，講話 %.1f 秒）", peak, brain.floor, brain.loudTime)) }
                 peak = 0; lastWarn = ""
             case .enter:
-                guard here() == target else { say(L("⚠️ You moved, not sent", "⚠️ 你換地方了，沒有送出")); break }
+                guard here() == target, boxText() != nil else { say(L("⚠️ You moved or left the text box, not sent", "⚠️ 你換地方了，或游標不在打字框，沒有送出")); break }
                 post(36, true, flags: []); post(36, false, flags: []); say(L("✔ Sent", "✔ 送出"))
             case .off: mic(false); say(L("🎙️ Quiet for 10 minutes, turned off", "🎙️ 10 分鐘沒講話，先關掉"))
             }
         }
         draw()
     }
-    @objc func flip() {
+    @objc func flip() { flip(tries: 5) }
+    func flip(tries: Int) {
         let p = here()
+        if p == nil {  // 瀏覽器剛開始要一點時間才讓人看到網頁
+            if tries > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.flip(tries: tries - 1) }; return }
+            say(L("⚠️ Can't tell which site this is. Click the text box, then tap again", "⚠️ 認不出是哪個網站，先點一下打字框再碰"))
+            if brain.s != .off { stop() }
+            return
+        }
         if let p, brain.s == .off || !tapped.contains(p.key) {  // 開始，或在別的地方碰：搬到這裡聽
             guard brain.s == .off || boxText() != nil else { stop(); return }
             let was = brain.s == .off ? [] : tapped
@@ -427,7 +436,7 @@ final class App: NSObject, NSApplicationDelegate {
         }
         let from = pid_t(e.getIntegerValueField(.eventSourceUnixProcessID))  // 0＝真的鍵盤滑鼠
         if args.contains("--debug"), brain.s == .hold || brain.s == .wait { print(String(format: "%.2f ✋ %@ type=%d pid=%d", now(), isClaude(from) ? "Claude 打字" : "你碰了", type.rawValue, from)) }
-        if isClaude(from) { brain.claudeTyped(now()); return Unmanaged.passUnretained(e) }
+        if isClaude(from) { if type == .keyDown { brain.claudeTyped(now()) }; return Unmanaged.passUnretained(e) }
         let acts = brain.userTouched(now(), click: type == .leftMouseDown || type == .rightMouseDown)
         if !acts.isEmpty { run(acts) }
         return Unmanaged.passUnretained(e)
