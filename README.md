@@ -22,11 +22,11 @@ swiftc -O handsfree.swift -o handsfree
 ./handsfree
 ```
 
-macOS will ask for Accessibility and Microphone access the first time. The app's own messages are in Traditional Chinese for now.
+macOS will ask for Accessibility and Microphone access the first time.
 
 1. Click Claude's message box
 2. Tap **right Shift**. The menu bar shows 🔴
-3. Talk. Pause for about 1.5 seconds and it sends, then keeps listening
+3. Talk. Pause for about 2.5 seconds and it sends, then keeps listening
 4. Tap right Shift again to stop. Control+C quits
 
 ## What it does
@@ -42,10 +42,15 @@ It holds right Command for you, lets go when you stop talking, waits for the tex
 
 - While it's on, **anyone talking nearby is transcribed and sent too**. Turn it off around other people
 - There's no confirmation step. Misheard words get sent
-- Accessibility is a powerful permission. It's about 250 lines, so please read the code first
+- Accessibility is a powerful permission. It's under 300 lines, so please read the code first
 - Tested on one Mac so far. A Claude update may break it
 
-`./handsfree --selftest` runs the built-in simulations.
+## Options
+
+- `--pause 1.5` sends after a shorter (or longer) pause, 0.8 to 10 seconds
+- `--turns` stops listening while your text-to-speech reads a reply. Your TTS must set the microphone volume to 0 while it speaks
+- `--on` starts listening right away
+- `--selftest` runs the built-in simulations
 
 If you use Claude Code in a terminal, look at its built-in `/voice` tap mode first.
 
@@ -73,7 +78,7 @@ swiftc -O handsfree.swift -o handsfree
 
 1. 點一下 Claude 的對話框
 2. 碰一下**右 Shift**，選單列出現 🔴在聽
-3. 直接講。停大約 1.5 秒，自動送出，然後繼續聽
+3. 直接講。停大約 2.5 秒，自動送出，然後繼續聽
 4. 再碰一下右 Shift 關掉。Control＋C 結束程式
 
 ## 它做了什麼
@@ -89,14 +94,15 @@ swiftc -O handsfree.swift -o handsfree
 
 - 打開的時候，旁邊的人講的話也會被聽寫、送出。有別人在請關掉
 - 講錯了也會直接送出，沒有確認
-- 輔助使用是很大的權限。只有兩百多行，請先讀過程式再執行
+- 輔助使用是很大的權限。不到三百行，請先讀過程式再執行
 - 目前只在一台 Mac 上試過。Claude 改版後可能失效
 
-## 測試
+## 選項
 
-```bash
-./handsfree --selftest
-```
+- `--pause 1.5`：停幾秒算講完，0.8 到 10 秒
+- `--turns`：電腦朗讀回覆時先不聽，朗讀完換你。朗讀程式要在朗讀時把麥克風音量調到 0
+- `--on`：一打開就開始聽
+- `--selftest`：跑內建的模擬測試
 
 ## License
 
