@@ -22,6 +22,7 @@ setvbuf(stdout, nil, _IONBF, 0)
 // --debug      印出每一段的音量 print levels
 let turnsByDefault = false
 let args = CommandLine.arguments
+let appName = Bundle.main.infoDictionary?["CFBundleName"] as? String ?? "Handsfree for Claude"
 let isApp = Bundle.main.bundlePath.hasSuffix(".app")  // 點兩下開的 App，還是終端機開的
 let saved = UserDefaults.standard  // App 選單裡選的，下次打開還在
 let turns = turnsByDefault || args.contains("--turns") || (isApp && saved.bool(forKey: "turns"))
@@ -58,6 +59,11 @@ struct Brain {
         if s == .off || s == .rest { return [] }
         let a: [Act] = s == .hold ? [.up] : []
         s = .idle; resumeAt = t + (click ? 0.8 : 3); return a  // 點滑鼠多半是要回來講話，不用等 3 秒
+    }
+    // 按住了，但 Claude 沒有在聽：放手，等一下再按一次；一直不行就慢慢試
+    mutating func missed(_ t: Double, tries: Int) -> [Act] {
+        guard s == .hold else { return [] }
+        s = .idle; resumeAt = t + (tries < 3 ? 0.6 : 4); return [.up]
     }
     // Claude 在別的 App 裡是用模擬按鍵把字打進去的：不是使用者碰鍵盤，是字到了
     mutating func claudeTyped(_ t: Double) { if s == .wait { typed = true; changedAt = t } }
@@ -153,6 +159,11 @@ func selftest() {
     r = run(8, hush: { $0 > 2 && $0 < 5 }) { _ in 0.0015 }; ok(L("lets go while the computer speaks", "電腦朗讀時放手，講完再聽"), r == [.down, .up, .down], r)
     r = run(12, hush: { $0 > 3 && $0 < 6 }, talk(1, 2.9)); ok(L("your sentence is still sent if the computer cuts in", "電腦插話時，你講完的那句照樣送出"), r.prefix(3) == [.down, .up, .enter], r)
     r = run(8.9, turns: false, talk(1, 3)); ok(L("default: keeps listening after sending", "預設：送出後繼續聽"), r == [.down, .up, .enter, .down], r)
+    ok(L("red only when Claude is really listening", "Claude 真的在聽才亮紅燈"), ear(mic: true, held: 0.1, known: false) == .red && ear(mic: false, held: 1, known: true) == .wait && ear(mic: false, held: 3.1, known: true) == .again, [])
+    ok(L("can't see its microphone: works as before", "看不到它的麥克風時，照舊能用"), ear(mic: nil, held: 0.8, known: false) == .red && ear(mic: false, held: 3.1, known: false) == .red, [])
+    var m = Brain(); _ = m.toggle(0); var ma = m.tick(0.1, level: 0, front: true, box: { "" }); ma += m.missed(3.2, tries: 1)
+    var mt = 3.25; while mt < 5 { ma += m.tick(mt, level: 0, front: true, box: { "" }); mt += 0.05 }
+    ok(L("not listening: lets go and tries again", "沒在聽就放手再試一次"), ma == [.down, .up, .down], ma)
     print(bad == 0 ? L("✔ all passed", "✔ 全部通過") : L("✘ \(bad) failed", "✘ \(bad) 項沒過")); exit(bad == 0 ? 0 : 1)
 }
 if args.contains("--selftest") { selftest() }
@@ -171,6 +182,13 @@ func isClaude(_ pid: pid_t) -> Bool {
     guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: claudeID).first?.bundleURL?.path else { return false }
     var buf = [CChar](repeating: 0, count: 4096)  // 它的小幫手程式也算
     return proc_pidpath(pid, &buf, 4096) > 0 && String(cString: buf).hasPrefix(app + "/")
+}
+enum Ear { case wait, red, again }
+// mic：Claude 有沒有開著麥克風（nil＝看不到）；known：這次打開後看過它開麥克風，才能相信「沒有」是真的沒有
+func ear(mic: Bool?, held t: Double, known: Bool) -> Ear {
+    guard let mic else { return t > 0.7 ? .red : .wait }
+    if mic { return t > 0.05 ? .red : .wait }
+    return t < 3 ? .wait : known ? .again : .red
 }
 func command(_ down: Bool) {
     held = down
@@ -260,7 +278,7 @@ if args.contains("--probe") { for _ in 0..<40 { print(claudeListening() as Any);
 
 // ---------- 主程式 ----------
 final class App: NSObject, NSApplicationDelegate {
-    var brain: Brain = { var b = Brain(); b.quiet = pause; b.turns = turns; return b }(), level = 0.0, boxAt = -1.0, boxVal: String?, shiftAt = -1.0, tap: CFMachPort?, lastWarn = "", peak = 0.0, meterAt = 0.0, hush = false, hushAt = 0.0, target = claudePlace, tapped = Set(saved.stringArray(forKey: "places") ?? []).union([claudeID]), place: Place?, placeAt = -1.0, ready = false, downAt = 0.0
+    var brain: Brain = { var b = Brain(); b.quiet = pause; b.turns = turns; return b }(), level = 0.0, boxAt = -1.0, boxVal: String?, shiftAt = -1.0, tap: CFMachPort?, lastWarn = "", peak = 0.0, meterAt = 0.0, hush = false, hushAt = 0.0, target = claudePlace, tapped = Set(saved.stringArray(forKey: "places") ?? []).union([claudeID]), place: Place?, placeAt = -1.0, ready = false, downAt = 0.0, earAt = 0.0, deaf = 0, misses = 0, earKnown = false
     let awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "listening")  // 不讓 macOS 把背景的它放慢
     let engine = AVAudioEngine(), item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     func now() -> Double { ProcessInfo.processInfo.systemUptime }
@@ -272,8 +290,8 @@ final class App: NSObject, NSApplicationDelegate {
         if AXIsProcessTrusted() { start(); return }
         item.button?.title = L("⚠️ needs permission", "⚠️ 要開權限")
         let go = popup(L("One permission first", "先開一個權限"),
-                       L("In the settings page that opens next, turn on “Handsfree for Claude” under Accessibility. It holds the dictation key and presses Return for you.\n\nThis app picks it up by itself, no need to reopen.",
-                         "等一下打開的設定頁面裡，把「輔助使用」的「Handsfree for Claude」打開。它要替你按住聽寫鍵、按送出。\n\n打開後它會自己接著跑，不用重開。"),
+                       L("In the settings page that opens next, turn on “\(appName)” under Accessibility. It holds the dictation key and presses Return for you.\n\nThis app picks it up by itself, no need to reopen.",
+                         "等一下打開的設定頁面裡，把「輔助使用」的「\(appName)」打開。它要替你按住聽寫鍵、按送出。\n\n打開後它會自己接著跑，不用重開。"),
                        [L("Open settings", "打開設定"), L("Quit", "結束")])
         guard go else { exit(0) }
         openSettings()
@@ -288,9 +306,17 @@ final class App: NSObject, NSApplicationDelegate {
         guard isApp, !saved.bool(forKey: "welcomed") else { return }
         saved.set(true, forKey: "welcomed")
         popup(L("Ready", "準備好了"),
-              L("1. In Claude: Settings > Desktop app > Quick write, turn on “Dictate anywhere” and keep the default key, right Command\n2. Click Claude's message box\n3. Tap right Shift and talk. Pause, and it sends\n4. Tap right Shift again to stop\n\nWhile it's on, anyone talking nearby is sent too.",
-                "1. Claude 的 Settings > Desktop app > Quick write，打開 Dictate anywhere，按鍵用預設的右 Command\n2. 點一下 Claude 的對話框\n3. 碰一下右 Shift 就開始講，停下來會自動送出\n4. 再碰一下右 Shift 關掉\n\n打開的時候，旁邊的人講話也會被送出。"),
+              L("1. In Claude: Settings > Desktop app > Quick write, turn on “Dictate anywhere” and keep the default key, right Command\n2. Click Claude's message box\n3. When the light turns 🔴, talk. Pause, and it sends\n4. Open this app again, or tap right Shift, to stop or start\n\nWhile it's on, anyone talking nearby is sent too.",
+                "1. Claude 的 Settings > Desktop app > Quick write，打開 Dictate anywhere，按鍵用預設的右 Command\n2. 點一下 Claude 的對話框\n3. 右上角變 🔴 就開始講，停下來會自動送出\n4. 再點一次這個 App，或碰一下右 Shift，就關掉或再打開\n\n打開的時候，旁邊的人講話也會被送出。"),
               [L("Got it", "知道了")])
+    }
+    func askWhere() {  // 第一次打開就讓人自己選；直接按 Return 是比較安全的那個
+        guard isApp, !saved.bool(forKey: "askedWhere") else { return }
+        let safe = popup(L("Where should it listen?", "你想在哪裡用？"),
+                         L("Ask me first (recommended): in each new app or website, tap right Shift once. Then it remembers.\n\nListen everywhere: any text box you click is live, no tap. In a chat, whatever it hears is sent by itself, even things not meant for that person.\n\nClaude always works. You can change this later in the menu at the top right.",
+                           "先問我（建議）：到新的 App 或網站，第一次碰一下右 Shift，之後就記得。\n\n到哪裡都直接聽：點到任何打字框就開始聽，不用碰。點進聊天室的話，它聽到什麼就會自己送出去，包括不是要講給對方聽的話。\n\n在 Claude 裡兩種都直接能用。之後可以在右上角選單改。"),
+                         [L("Ask me first", "先問我"), L("Listen everywhere", "到哪裡都直接聽")])
+        saved.set(!safe, forKey: "everywhere"); saved.set(true, forKey: "askedWhere"); makeMenu()
     }
     // ---------- App 的選單 ----------
     let menu = NSMenu()
@@ -310,11 +336,21 @@ final class App: NSObject, NSApplicationDelegate {
         for x in [15, 25, 40] { add(p, L("\(Double(x) / 10) seconds", "\(Double(x) / 10) 秒"), #selector(setPause(_:)), tag: x, on: abs(brain.quiet * 10 - Double(x)) < 0.5) }
         pi.submenu = p; menu.addItem(pi)
         add(menu, L("Wait while replies are read aloud", "電腦朗讀回覆時先不聽"), #selector(setTurns), on: brain.turns)
+        add(menu, L("Listen everywhere, no first tap", "到哪裡都直接聽，不用先碰"), #selector(setEverywhere), on: saved.bool(forKey: "everywhere"))
         if tapped.count > 1 { add(menu, L("Forget the \(tapped.count - 1) places I tapped", "忘記碰過的 \(tapped.count - 1) 個地方"), #selector(forget)) }
         menu.addItem(.separator())
         add(menu, L("Quit", "結束"), #selector(quit))
         item.menu = menu
     }
+    @objc func setEverywhere() {
+        let on = !saved.bool(forKey: "everywhere")
+        if on { guard popup(L("Listen everywhere?", "到哪裡都直接聽？"),
+                            L("It will listen in any text box you click, with no first tap. In a chat, whatever it hears is sent by itself, even things not meant for that person.\n\nYou can turn this off in the same menu.",
+                              "之後點到任何打字框，它都會直接聽，不用先碰右 Shift。點進聊天室的話，它聽到什麼就會自己送出去，包括不是要講給對方聽的話。\n\n想改回來，在同一個選單取消打勾。"),
+                            [L("Turn on", "打開"), L("Cancel", "取消")]) else { return } }
+        saved.set(on, forKey: "everywhere"); makeMenu()
+    }
+    func known(_ p: Place) -> Bool { saved.bool(forKey: "everywhere") || tapped.contains(p.key) || p.key.hasSuffix("|") }  // 網址列只是搜尋，不會傳給別人，不用先碰
     var flipID = 0
     @objc func menuFlip() { if tap != nil, timer != nil { flip() } }
     @objc func setPause(_ i: NSMenuItem) { brain.quiet = Double(i.tag) / 10; saved.set(brain.quiet, forKey: "pause"); makeMenu() }
@@ -336,9 +372,14 @@ final class App: NSObject, NSApplicationDelegate {
             }
             self.timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in self.tick() }
             self.draw(); print(L("✔ Ready: tap right Shift to start, tap again to stop. Control+C quits", "✔ 準備好了：碰一下「右 Shift」開始，再碰一下關掉。結束程式按 Control＋C"))
-            self.welcome()
-            if args.contains("--on") { self.run(self.brain.toggle(self.now())); self.mic(true); self.say(L("🟡 On", "🟡 打開了")) }
+            self.welcome(); self.askWhere()
+            if args.contains("--on") || isApp { self.on() }
         } }
+    }
+    func on() { run(brain.toggle(now())); mic(true); say(L("🟡 On", "🟡 打開了")) }
+    func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool {  // 已經開著又點一次圖示：開始／關掉
+        if tap != nil, timer != nil { if brain.s == .off { on() } else { stop() } }
+        return false
     }
     func mic(_ on: Bool) {
         engine.inputNode.removeTap(onBus: 0); engine.stop(); level = 0
@@ -355,12 +396,13 @@ final class App: NSObject, NSApplicationDelegate {
     func draw() {
         let title: String
         if brain.s == .off { title = L("🎙️ off", "🎙️關") }
-        else if brain.s == .hold { if ready { return }; title = L("🟡 …", "🟡等一下") }
+        else if brain.s == .hold { if ready { return }; title = misses >= 3 ? L("⚠️ Claude isn't listening", "⚠️Claude 沒在聽") : L("🟡 …", "🟡等一下") }
         else if hush { title = L("🔵 speaking", "🔵電腦在講") }
         else if brain.s == .wait { title = L("🟡 sending", "🟡送出中") }
         else if brain.s == .rest { title = L("🔵 waiting", "🔵等電腦回") }
+        else if misses >= 3, place == target { title = L("⚠️ Claude isn't listening", "⚠️Claude 沒在聽") }
         else if now() < brain.resumeAt + 0.4 { title = L("🟡 …", "🟡等一下") }
-        else if place != target { title = L("⚪️ paused: tap right Shift here", "⚪️暫停：在這裡碰右 Shift") }
+        else if place != target { title = L("⚪️ first time here? Tap right Shift", "⚪️第一次來？碰一下右 Shift") }
         else { title = L("🟡 click the text box", "🟡點一下打字框") }
         if item.button?.title != title { item.button?.title = title }
     }
@@ -391,7 +433,7 @@ final class App: NSObject, NSApplicationDelegate {
             if brain.s != .off { stop() }
             return
         }
-        if let p, brain.s == .off || !tapped.contains(p.key) {  // 開始，或在別的地方碰：搬到這裡聽
+        if let p, brain.s == .off || !known(p) {  // 開始，或在別的地方碰：搬到這裡聽
             guard brain.s == .off || boxText() != nil else { stop(); return }
             if brain.s != .off { stop() }
             target = p; if tapped.insert(p.key).inserted { saved.set(tapped.subtracting([claudeID]).sorted(), forKey: "places"); makeMenu() }  // 碰過的地方一直記得，下次打開也是
@@ -401,17 +443,32 @@ final class App: NSObject, NSApplicationDelegate {
         say(brain.s == .off ? L("🎙️ Off", "🎙️ 關掉了") : L("🟡 On", "🟡 打開了")); run(acts)
     }
     func stop() { while brain.s != .off { run(brain.toggle(now())) }; mic(false); say(L("🎙️ Off", "🎙️ 關掉了")); draw() }
+    func notHearing(_ t: Double) {
+        misses += 1; deaf = 0; ready = false; run(brain.missed(t, tries: misses))
+        say(misses < 3 ? L("⚠️ Claude isn't listening, trying again", "⚠️ Claude 沒有在聽，再試一次")
+                       : L("⚠️ Claude still isn't listening. Is it open, and is “Dictate anywhere” on?", "⚠️ Claude 一直沒在聽：看一下 Claude 有沒有開著、Dictate anywhere 有沒有打開"))
+    }
     func tick() {
         let t = now()
-        if brain.s != .off, t - placeAt > 0.2 { placeAt = t; place = here() }
-        if brain.s == .idle, let p = place, p != target, tapped.contains(p.key) { target = p }
+        if brain.s != .off, t - placeAt > 0.2 { placeAt = t; let p = here()
+            if args.contains("--debug"), p != place { print(String(format: "%.2f 在 %@", t, p?.name ?? "認不出來：\(hostTrail)")) }
+            place = p
+        }
+        if brain.s == .idle, let p = place, p != target, known(p) { target = p }
         let front = brain.s != .off && place == target
         let was = brain.s
         peak = max(peak, level)
-        if was == .hold, !ready, t - downAt > (claudeListening().map { $0 ? 0.05 : 3 } ?? 0.7) {
-            ready = true; meterAt = 0; say(L("🔴 Listening", "🔴 在聽"))
+        if was == .hold, !ready || t - earAt > 1 {  // 紅燈只在 Claude 真的在聽時亮；聽到一半斷了也要發現
+            earAt = t; let c = claudeListening(); if c == true { earKnown = true; deaf = 0 }
+            if !ready {
+                switch ear(mic: c, held: t - downAt, known: earKnown) {
+                case .wait: break
+                case .red: ready = true; meterAt = 0; if c != false { misses = 0 }; say(L("🔴 Listening", "🔴 在聽"))
+                case .again: notHearing(t)
+                }
+            } else if c == false, earKnown { deaf += 1; if deaf >= 2 { notHearing(t) } }
         }
-        if was == .hold, ready, t - meterAt > 0.3 {  // 選單列的音量格：看得到它有沒有聽到你
+        if brain.s == .hold, ready, t - meterAt > 0.3 {  // 選單列的音量格：看得到它有沒有聽到你
             meterAt = t
             let n = level < 0.002 ? 0 : min(5, 1 + Int(log2(level / 0.002)))
             item.button?.title = L("🔴 on ", "🔴在聽") + String(repeating: "▮", count: n) + String(repeating: "▯", count: 5 - n)
