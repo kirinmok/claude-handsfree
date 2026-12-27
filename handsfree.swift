@@ -67,7 +67,8 @@ struct Brain {
     // 按住了，但 Claude 沒有在聽：放手，等一下再按一次；一直不行就慢慢試
     mutating func missed(_ t: Double, tries: Int, dropped: Bool = false) -> [Act] {
         guard s == .hold else { return [] }
-        owed = carry; s = .idle; resumeAt = t + (dropped && tries < 3 ? 0.2 : tries < 3 ? 0.6 : 4); return [.up]
+        if dropped, loudTime > 0.25 { owed = true; owedAt = t } else { owed = carry }  // 你已經講了，是 Claude 先收工：字晚點會到，到了要送
+        s = .idle; resumeAt = t + (dropped && tries < 3 ? 0.2 : tries < 3 ? 0.6 : 4); return [.up]
     }
     // 上一句欠著沒送，但已經不是同一個打字框（或太久了）：不算數，免得送錯人
     mutating func forget(_ t: Double, box: String?) -> [Act] {
@@ -143,6 +144,24 @@ struct Brain {
     }
 }
 
+// macOS 說攔截停了：權限還在、又不是一直停，才接回去。權限沒了還硬接，整台電腦的鍵盤滑鼠會卡住
+struct Guard {
+    var offs: [Double] = []
+    mutating func reopen(_ t: Double, trusted: Bool) -> Bool {
+        offs = offs.filter { t - $0 < 10 } + [t]
+        return trusted && offs.count <= 3
+    }
+}
+// 麥克風 1.5 秒沒有聲音進來（開失敗、換耳機後斷掉）就重開；一直不行就越試越慢，最慢 5 秒一次
+struct MicWatch {
+    var heard = 0.0, tried = 0.0, fails = 0
+    mutating func opened(_ t: Double) { heard = t; tried = t; fails = 0 }
+    mutating func sound(_ t: Double) { heard = t; if t - tried > 1 { fails = 0 } }
+    mutating func again(_ t: Double) -> Bool {
+        guard t - max(heard, tried) > min(1.5 + Double(fails), 5) else { return false }
+        tried = t; fails += 1; return true
+    }
+}
 func selftest() {
     var bad = 0
     // 跑一段：levels(t) 給音量；放開 1 秒後字進框；回傳發生的事
@@ -259,6 +278,29 @@ func selftest() {
     var z = Brain(); _ = z.toggle(0); var zt = 0.0, zu = -1.0, zd = -1.0
     while zt < 16 { let lv = talk(1, 3)(zt) > 0.01 || zt > 6 ? 0.08 : 0.0015; for a in z.tick(zt, level: lv, front: true, box: { "" }) { if a == .up, zu < 0 { zu = zt }; if a == .down, zu >= 0, zd < 0 { zd = zt } }; zt += 0.05 }
     ok(L("talking again while waiting: listens right away", "等字的時候你又開口，馬上再聽"), zd > 0 && zd - zu < 2.5, [])
+    // Claude 自己先收工：講過的那句，字晚到也要送；沒講話就不送
+    func dropped(speak: Bool) -> [Act] {
+        var b = Brain(), out = b.toggle(0), t = 0.0, box = "", hit = false
+        while t < 14 {
+            if t >= 3.6, !hit { hit = true; out += b.missed(t, tries: 1, dropped: true) }
+            if t >= 4.8, speak, !out.contains(.enter) { box = "可以動" }
+            let a = b.tick(t, level: speak ? talk(1, 2.6)(t) : 0.0015, front: true, box: { box }); out += a
+            if a.contains(.enter) { box = "" }
+            t += 0.05
+        }
+        return out
+    }
+    var dr = dropped(speak: true); ok(L("Claude stops early: your sentence is still sent, once", "Claude 先收工：那句還是會送，只送一次"), dr.filter { $0 == .enter }.count == 1, dr)
+    dr = dropped(speak: false); ok(L("Claude stops early and you said nothing: sends nothing", "Claude 先收工、你沒講話：不送"), !dr.contains(.enter), dr)
+    var g = Guard(); ok(L("permission gone: never grabs the keyboard again", "權限沒了：不再攔鍵盤滑鼠"), !g.reopen(1, trusted: false), [])
+    g = Guard(); ok(L("one slow moment: carries on", "偶爾慢一下：照常接回去"), g.reopen(1, trusted: true) && g.reopen(30, trusted: true), [])
+    g = Guard(); ok(L("stopped again and again: lets go", "一直被停：放手"), (1...3).allSatisfy { g.reopen(Double($0), trusted: true) } && !g.reopen(4, trusted: true), [])
+    var w = MicWatch(); w.opened(0); var tries: [Double] = [], extra = 0
+    for i in 0..<600 where w.again(Double(i) * 0.05) { tries.append(Double(i) * 0.05) }
+    ok(L("mic fails to open: keeps retrying", "麥克風開失敗：會一直重試"), tries.count >= 5 && tries[0] < 1.7 && zip(tries, tries.dropFirst()).allSatisfy { $1 - $0 < 5.2 }, [])
+    w = MicWatch(); w.opened(0)
+    for i in 0..<600 { w.sound(Double(i) * 0.05); if w.again(Double(i) * 0.05) { extra += 1 } }
+    ok(L("mic is fine: never reopened", "麥克風正常：不會亂重開"), extra == 0, [])
     print(bad == 0 ? L("✔ all passed", "✔ 全部通過") : L("✘ \(bad) failed", "✘ \(bad) 項沒過")); exit(bad == 0 ? 0 : 1)
 }
 if args.contains("--selftest") { selftest() }
@@ -271,6 +313,8 @@ func post(_ key: CGKeyCode, _ down: Bool, flags: CGEventFlags, modifier: Bool = 
     e.flags = flags; e.setIntegerValueField(.eventSourceUserData, value: mine); e.post(tap: .cghidEventTap)
 }
 var held = false
+var stripping = false  // 從按下到「放開」真的送到為止
+var stripTap: CFMachPort?  // 按著 Command 時，把你打的字上的 Command 拿掉
 func isClaude(_ pid: pid_t) -> Bool {
     guard pid > 0 else { return false }
     if NSRunningApplication(processIdentifier: pid)?.bundleIdentifier?.hasPrefix(claudeID) == true { return true }
@@ -285,8 +329,11 @@ func ear(mic: Bool?, held t: Double, known: Bool) -> Ear {
     if mic { return t > 0.3 ? .red : .wait }
     return t < 3 ? .wait : known ? .again : .red
 }
+func stripDone() { if !held, stripping { stripping = false; if let stripTap { CGEvent.tapEnable(tap: stripTap, enable: false) } } }
 func command(_ down: Bool) {
     held = down
+    if down { stripping = true; if let stripTap { CGEvent.tapEnable(tap: stripTap, enable: true) } }
+    else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { stripDone() } }  // 萬一沒看到「放開」，半秒後也停
     post(54, down, flags: down ? CGEventFlags(rawValue: CGEventFlags.maskCommand.rawValue | 0x10) : [], modifier: true)
 }
 func attr(_ e: AXUIElement, _ k: String) -> CFTypeRef? {
@@ -390,18 +437,59 @@ func claudeListening() -> Bool? {  // nil＝這版 macOS 看不到
 }
 if args.contains("--probe") { for _ in 0..<40 { print(claudeListening() as Any); usleep(100_000) }; exit(0) }
 
+// ---------- 看門的：另外一條線一直看權限，主程式忙不過來也會放手 ----------
+// AXIsProcessTrusted 會一直說「有」，就算權限已經撤掉（實測過），所以真的試開一個攔截，開得起來才算有
+func lostPermission() -> String? {
+    if !AXIsProcessTrusted() { return "trusted" }
+    if !CGPreflightPostEventAccess() { return "post" }
+    guard let p = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .defaultTap, eventsOfInterest: 1 << CGEventType.tabletProximity.rawValue,
+                                    callback: { _, _, e, _ in Unmanaged.passUnretained(e) }, userInfo: nil) else { return "tap" }
+    CFMachPortInvalidate(p); return nil
+}
+func lastUp() { if held { post(54, false, flags: [], modifier: true) } }  // 結束前盡量放開 Command；沒成功的話，按一下右 Command 就好
+final class Watchdog {
+    private let q = DispatchQueue(label: "handsfree.watchdog", qos: .userInteractive)
+    private var ports: [CFMachPort] = [], timer: DispatchSourceTimer?
+    func watch(_ p: [CFMachPort], gone: @escaping () -> Void) {
+        q.async {
+            self.ports = p; self.timer?.cancel()
+            let t = DispatchSource.makeTimerSource(queue: self.q); self.timer = t
+            t.schedule(deadline: .now() + 0.2, repeating: 0.4)
+            t.setEventHandler { if let why = lostPermission() { if args.contains("--debug") { print("   權限沒了：\(why)") }; self.letGo(gone) } }
+            t.resume()
+        }
+    }
+    func release(gone: @escaping () -> Void) { q.async { self.letGo(gone) } }
+    private func letGo(_ gone: @escaping () -> Void) {
+        guard !ports.isEmpty else { return }
+        let all = ports; ports = []; timer?.cancel(); timer = nil
+        for p in all { CGEvent.tapEnable(tap: p, enable: false); CFMachPortInvalidate(p) }  // 先把鍵盤滑鼠還給人，其他的之後再說
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.main.async { done.signal(); gone() }
+        if done.wait(timeout: .now() + 2) == .timedOut { lastUp(); _exit(1) }  // 主程式卡住了就直接結束
+    }
+}
+
 // ---------- 主程式 ----------
 final class App: NSObject, NSApplicationDelegate {
     var brain: Brain = { var b = Brain(); b.quiet = pause; b.turns = turns; return b }(), level = 0.0, boxAt = -1.0, boxVal: String?, shiftAt = -1.0, tap: CFMachPort?, lastWarn = "", peak = 0.0, meterAt = 0.0, hush = false, hushAt = 0.0, target = claudePlace, tapped = Set(saved.stringArray(forKey: "places") ?? []).union([claudeID]), place: Place?, placeAt = -1.0, ready = false, downAt = 0.0, earAt = 0.0, deaf = 0, misses = 0, earKnown = false
     let awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "listening")  // 不讓 macOS 把背景的它放慢
     var owedBox: AXUIElement?, owedPlace: Place?
-    let engine = AVAudioEngine(), item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    var engine = AVAudioEngine(), micWatch = MicWatch(), micOn = false, observing = false, tapGuard = Guard()
+    let dog = Watchdog(), item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     func now() -> Double { ProcessInfo.processInfo.systemUptime }
     func say(_ s: String) { if s != lastWarn { lastWarn = s; print((args.contains("--debug") ? String(format: "%.2f ", now()) : "") + s) } }
 
     func applicationDidFinishLaunching(_ n: Notification) {
         guard isApp else { makeMenu(); start(); return }
         takeLock(); makeMenu(); draw()
+        if Bundle.main.bundlePath.hasPrefix("/Volumes/") || Bundle.main.bundlePath.contains("/AppTranslocation/") {  // 從安裝視窗直接打開
+            let leave = popup(L("Is this the installer window?", "這是從安裝視窗打開的嗎？"),
+                              L("If you opened it from the installer or the download folder, drag it onto the Applications folder first, then open it from there. macOS may forget the permission otherwise.\n\nIf you keep your apps on an external drive, continue.",
+                                "如果是從安裝視窗或下載資料夾打開的，先把它拖進「應用程式」，再從那裡打開，不然權限可能記不住。\n\n如果你本來就把 App 放在外接硬碟，按「還是要開」。"),
+                              [L("Quit", "結束"), L("Continue anyway", "還是要開")])
+            if leave { exit(0) }
+        }
         if AXIsProcessTrusted() { start(); return }
         item.button?.title = L("⚠️ needs permission", "⚠️ 要開權限")
         let go = popup(L("One permission first", "先開一個權限"),
@@ -409,8 +497,19 @@ final class App: NSObject, NSApplicationDelegate {
                          "等一下打開的設定頁面裡，把「輔助使用」的「\(appName)」打開。它要替你按住聽寫鍵、按送出。\n\n打開後它會自己接著跑，不用重開。"),
                        [L("Open settings", "打開設定"), L("Quit", "結束")])
         guard go else { exit(0) }
-        openSettings()
-        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { t in if AXIsProcessTrusted() { t.invalidate(); self.start(); self.makeMenu() } }
+        openSettings(); waitForPermission()
+    }
+    func waitForPermission() {
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { t in if lostPermission() == nil { t.invalidate(); self.start(); self.makeMenu() } }
+    }
+    func permissionGone() {  // 用到一半「輔助使用」被關掉：鍵盤滑鼠已經放開，這裡收尾，等權限回來再接著跑
+        round += 1; tap = nil; stripTap = nil; timer?.invalidate(); timer = nil
+        while brain.s != .off { _ = brain.toggle(now()) }
+        if held { command(false) }
+        mic(false); ready = false
+        print(L("⚠️ Accessibility was turned off, let go of the keyboard", "⚠️ 輔助使用被關掉，已經放開鍵盤滑鼠"))
+        guard isApp else { exit(1) }
+        makeMenu(); item.button?.title = L("⚠️ needs permission", "⚠️ 要開權限"); waitForPermission()
     }
     @objc func openSettings() {
         _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
@@ -476,20 +575,36 @@ final class App: NSObject, NSApplicationDelegate {
     @objc func quit() { NSApp.terminate(nil) }
     var timer: Timer?
 
+    var round = 0  // 第幾次啟動；上一次還沒回來的麥克風詢問不算數
+    func notYet() {  // 攔截開不起來：App 就繼續等權限，不結束
+        guard isApp else { fail(L("✘ No Accessibility permission. Turn it on, then open this again", "✘ 沒有「輔助使用」權限，打開後再開一次")) }
+        if let tap { CFMachPortInvalidate(tap) }; tap = nil; item.button?.title = L("⚠️ needs permission", "⚠️ 要開權限"); waitForPermission()
+    }
     func start() {
         let mask = [CGEventType.keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown].reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
-        tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask,
+        // 平常只聽、不攔，所以不會卡住鍵盤滑鼠
+        tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly, eventsOfInterest: mask,
                                 callback: { _, type, e, _ in me.onEvent(type, e) }, userInfo: nil)
-        guard let tap else { fail(L("✘ No Accessibility permission. Turn it on, then open this again", "✘ 沒有「輔助使用」權限，打開後再開一次")) }
+        guard let tap else { notYet(); return }
+        round += 1; let mineRound = round
+        // 會攔的只有這個：我按著 Command 時才開、只管打字、不碰滑鼠。後開的排在前面，會比上面那個先看到
+        guard let strip = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: 1 << CGEventType.keyDown.rawValue,
+                                            callback: { _, type, e, _ in me.onStrip(type, e) }, userInfo: nil) else { notYet(); return }
+        stripTap = strip; CGEvent.tapEnable(tap: strip, enable: held)
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.25)  // 別的 App 卡住時不等它，免得拖慢你的鍵盤
-        for n in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {  // 睡眠、切換使用者：放開按鍵並關掉
+        tapGuard = Guard(); dog.watch([tap, strip]) { self.permissionGone() }
+        if !observing { for n in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {  // 睡眠、切換使用者：放開按鍵並關掉
             NSWorkspace.shared.notificationCenter.addObserver(forName: n, object: nil, queue: .main) { _ in if self.brain.s != .off { self.stop() } }
-        }
-        CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
+        } }
+        for p in [tap, strip] { CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, p, 0), .commonModes) }
         AVCaptureDevice.requestAccess(for: .audio) { ok in DispatchQueue.main.async {
             guard ok else { fail(L("✘ No microphone permission. Turn it on in System Settings > Privacy & Security > Microphone", "✘ 沒有麥克風權限，請到系統設定 > 隱私權與安全性 > 麥克風打開")) }
-            NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: self.engine, queue: .main) { _ in
-                if self.brain.s != .off { self.mic(false); self.mic(true) }  // 換麥克風（例如接上耳機）
+            guard self.tap != nil, self.round == mineRound else { return }  // 問麥克風權限時，輔助使用又被關掉
+            if !self.observing { self.observing = true
+                NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { n in
+                    guard self.micOn, (n.object as? AVAudioEngine) === self.engine else { return }
+                    self.micWatch.heard = 0; self.micWatch.tried = self.now() - 1.2  // 換麥克風（例如接上耳機）：等 0.3 秒讓它換好再重開
+                }
             }
             self.timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in self.tick() }
             self.draw(); print(L("✔ Ready: tap right Shift to start, tap again to stop. Control+C quits", "✔ 準備好了：碰一下「右 Shift」開始，再碰一下關掉。結束程式按 Control＋C"))
@@ -503,20 +618,28 @@ final class App: NSObject, NSApplicationDelegate {
         return false
     }
     func mic(_ on: Bool) {
-        engine.inputNode.removeTap(onBus: 0); engine.stop(); level = 0
+        if on { micWatch.opened(now()) }
+        openMic(on)
+    }
+    func openMic(_ on: Bool) {
+        micOn = on; engine.inputNode.removeTap(onBus: 0); engine.stop(); level = 0
         guard on else { return }
-        engine.inputNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { buf, _ in
+        engine = AVAudioEngine()  // 每次都用新的，舊的會記著換掉之前的麥克風
+        let f = engine.inputNode.inputFormat(forBus: 0), mine = engine
+        guard f.channelCount > 0, f.sampleRate > 0 else { print(L("✘ No microphone right now", "✘ 現在沒有麥克風")); return }
+        engine.inputNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak mine] buf, _ in
             guard let p = buf.floatChannelData?[0], buf.frameLength > 0 else { return }
             var sum: Float = 0
             for i in 0..<Int(buf.frameLength) { sum += p[i] * p[i] }
             let v = Double((sum / Float(buf.frameLength)).squareRoot())
-            DispatchQueue.main.async { self.level = v }
+            DispatchQueue.main.async { guard self.engine === mine else { return }; self.level = v; self.micWatch.sound(self.now()) }
         }
-        do { try engine.start() } catch { print(L("✘ Microphone failed: ", "✘ 麥克風開不起來：") + "\(error.localizedDescription)") }
+        do { try engine.start() } catch { print(L("✘ Microphone failed, will retry: ", "✘ 麥克風開不起來，會再試：") + "\(error.localizedDescription)") }
     }
     func draw() {
         let title: String
         if brain.s == .off { title = L("🎙️ off", "🎙️關") }
+        else if micWatch.fails >= 2 { title = L("⚠️ no sound from the mic", "⚠️麥克風沒聲音") }
         else if brain.s == .hold { if ready { return }; title = misses >= 3 ? L("⚠️ Claude isn't listening", "⚠️Claude 沒在聽") : L("🟡 …", "🟡等一下") }
         else if hush { title = L("🔵 speaking", "🔵電腦在講") }
         else if brain.s == .wait { title = L("🟡 sending", "🟡送出中") }
@@ -579,11 +702,13 @@ final class App: NSObject, NSApplicationDelegate {
     }
     func notHearing(_ t: Double) {
         let dropped = ready; misses += 1; deaf = 0; ready = false; run(brain.missed(t, tries: misses, dropped: dropped))
+        if brain.owed { owedBox = heldBox; owedPlace = target }  // 只認開口時的那個框；游標已經換框，那句就不送，免得送出別框的草稿
         say(misses < 3 ? L("⚠️ Claude isn't listening, trying again", "⚠️ Claude 沒有在聽，再試一次")
                        : L("⚠️ Claude still isn't listening. Is it open, and is “Dictate anywhere” on?", "⚠️ Claude 一直沒在聽：看一下 Claude 有沒有開著、Dictate anywhere 有沒有打開"))
     }
     func tick() {
         let t = now()
+        if micOn, micWatch.again(t) { say(L("⚠️ No sound from the mic, reopening it", "⚠️ 麥克風沒聲音進來，重開")); openMic(true) }
         if brain.s != .off, t - placeAt > 0.2 { placeAt = t; let p = here()
             if args.contains("--debug"), p != place { print(String(format: "%.2f 在 %@", t, p?.name ?? "認不出來：\(hostTrail)")) }
             place = p
@@ -602,7 +727,7 @@ final class App: NSObject, NSApplicationDelegate {
                 }
             } else if c == true { deaf = 0 } else if c == false, earKnown { deaf += 1; if deaf >= 3 { notHearing(t) } }
         }
-        if brain.s == .hold, ready, t - meterAt > 0.3 {  // 選單列的音量格：看得到它有沒有聽到你
+        if brain.s == .hold, ready, micWatch.fails < 2, t - meterAt > 0.3 {  // 選單列的音量格：看得到它有沒有聽到你
             meterAt = t
             let n = level < 0.002 ? 0 : min(5, 1 + Int(log2(level / 0.002)))
             item.button?.title = L("🔴 on ", "🔴在聽") + String(repeating: "▮", count: n) + String(repeating: "▯", count: 5 - n)
@@ -626,9 +751,29 @@ final class App: NSObject, NSApplicationDelegate {
         draw()
         if was == .wait, brain.s == .idle, brain.changedAt < 0, front { say(L("⚠️ Heard you, but no text arrived", "⚠️ 有聽到聲音，但字沒有進來")) }
     }
+    func onStrip(_ type: CGEventType, _ e: CGEvent) -> Unmanaged<CGEvent>? {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if type == .tapDisabledByUserInput, !stripping { return Unmanaged.passUnretained(e) }  // 自己關的
+            if held { run(brain.userTouched(now())) }  // 改不了按鍵就先放開 Command；下次按住再開
+            if !tapGuard.reopen(now(), trusted: lostPermission() == nil) { dog.release { self.permissionGone() } }
+            return Unmanaged.passUnretained(e)
+        }
+        if e.getIntegerValueField(.eventSourceUserData) != mine, stripping {  // 我正按著 Command，你打的字不可以變成快速鍵（例如 Q 變成結束）
+            e.flags = CGEventFlags(rawValue: e.flags.rawValue & ~(CGEventFlags.maskCommand.rawValue | 0x10))
+        }
+        return Unmanaged.passUnretained(e)
+    }
     func onEvent(_ type: CGEventType, _ e: CGEvent) -> Unmanaged<CGEvent>? {
-        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { run(brain.userTouched(now())); if let tap { CGEvent.tapEnable(tap: tap, enable: true) }; return Unmanaged.passUnretained(e) }
-        if e.getIntegerValueField(.eventSourceUserData) == mine { return Unmanaged.passUnretained(e) }
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { 
+            run(brain.userTouched(now()))
+            if let tap, tapGuard.reopen(now(), trusted: lostPermission() == nil) { CGEvent.tapEnable(tap: tap, enable: true) }
+            else { dog.release { self.permissionGone() } }
+            return Unmanaged.passUnretained(e)
+        }
+        if e.getIntegerValueField(.eventSourceUserData) == mine {
+            if type == .flagsChanged, !e.flags.contains(.maskCommand) { stripDone() }
+            return Unmanaged.passUnretained(e)
+        }
         let key = e.getIntegerValueField(.keyboardEventKeycode)
         if type == .flagsChanged && key == 60 {  // 右 Shift：按下到放開 0.35 秒內、中間沒按別的，才算「碰一下」
             if e.flags.contains(.maskShift) { shiftAt = now() }
@@ -636,9 +781,6 @@ final class App: NSObject, NSApplicationDelegate {
             return Unmanaged.passUnretained(e)
         }
         shiftAt = -1
-        if type != .flagsChanged && held {  // 我正按著 Command，你打的字不可以變成快速鍵（例如 Q 變成結束）
-            e.flags = CGEventFlags(rawValue: e.flags.rawValue & ~(CGEventFlags.maskCommand.rawValue | 0x10))
-        }
         let from = pid_t(e.getIntegerValueField(.eventSourceUnixProcessID))  // 0＝真的鍵盤滑鼠
         if args.contains("--debug"), brain.s == .hold || brain.s == .wait { print(String(format: "%.2f ✋ %@ type=%d pid=%d", now(), isClaude(from) ? "Claude 打字" : "你碰了", type.rawValue, from)) }
         if isClaude(from) { if type == .keyDown { brain.claudeTyped(now()) }; return Unmanaged.passUnretained(e) }
@@ -651,8 +793,13 @@ final class App: NSObject, NSApplicationDelegate {
         return Unmanaged.passUnretained(e)
     }
 }
-func bye(_ s: Int32) { if held { command(false) }; exit(0) }  // 正常結束會放開 Command；被強制結束的話，按一下右 Command 就放開了
-for s in [SIGINT, SIGTERM, SIGHUP] { signal(s, bye) }
+// 收到結束訊號：請主程式放開 Command 再走；它 1 秒沒反應就直接走
+let signals: [DispatchSourceSignal] = [SIGINT, SIGTERM, SIGHUP].map { n in
+    signal(n, SIG_IGN)
+    let q = DispatchSource.makeSignalSource(signal: n, queue: .global(qos: .userInteractive))
+    q.setEventHandler { DispatchQueue.main.async { if held { command(false) }; exit(0) }; usleep(1_000_000); lastUp(); _exit(0) }
+    q.resume(); return q
+}
 if !isApp, !AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) {
     fail(L("✘ Allow Accessibility access, then run again", "✘ 還沒有「輔助使用」權限，允許之後再跑一次"))
 }
