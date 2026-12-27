@@ -22,7 +22,8 @@ Works with your own Claude account. Per Anthropic, Quick write is in beta on Fre
 
 1. Download the **.dmg** from [Releases](https://github.com/kirinmok/claude-handsfree/releases/latest), open it, and drag **Handsfree for Claude** onto the Applications folder next to it. That's the whole install
 2. Open it from Applications. macOS will block it the first time, because I don't have a paid Apple developer account. If you're fine with that, go to **System Settings > Privacy & Security** and click **Open Anyway**
-3. Allow Accessibility and Microphone when asked. After updating the app, if it still says ⚠️, remove it from the Accessibility list with “–” and open it again
+3. A small window asks for one permission. Click **Open settings** (the app is not in the list until you do), then turn on **Handsfree for Claude**. Still not in the list? Click **+** at the bottom and pick it from Applications. Then allow Microphone when asked. After updating the app, if it still says ⚠️, remove it from the Accessibility list with “–” and open it again
+
 4. In Claude, turn on **Settings > Desktop app > Quick write > Dictate anywhere** (keep the default key, right Command)
 5. Click Claude's message box and talk. Pause, and it sends
 
@@ -126,11 +127,14 @@ Claude 桌面版的聽寫很準，但要一直壓著按鍵，講完還要自己�
 
 ### 下載 App
 
+第一次裝？看[圖解安裝說明](images/install-zh.png)，要按的地方都圈起來了。
+
 用你自己的 Claude 帳號就能用。官方說明：Quick write 目前是測試版，Free、Pro、Max、Ultra 都有，Team 和 Enterprise 還沒有。我自己只試過 Max。需要 macOS 14 以上。
 
 1. 到 [Releases](https://github.com/kirinmok/claude-handsfree/releases/latest) 下載 **.dmg**，打開它，把 **Handsfree for Claude** 拖到旁邊的「Applications」（應用程式），這樣就裝好了
 2. 到「應用程式」打開它。第一次 macOS 會擋，因為我沒有付費的 Apple 開發者帳號。你可以接受的話，到**系統設定 > 隱私權與安全性**按**強制打開**
-3. 跳出來時，允許「輔助使用」和「麥克風」。更新 App 後如果還是顯示 ⚠️，在「輔助使用」清單按「－」移除它，再打開一次
+3. 會跳出一個小視窗要一個權限。按「**打開設定**」（沒按的話，清單裡找不到它），再把 **Handsfree for Claude** 打開。還是沒有？按清單下面的「**＋**」，從「應用程式」選它。接著允許「麥克風」。更新 App 後如果還是顯示 ⚠️，在「輔助使用」清單按「－」移除它，再打開一次
+
 4. 在 Claude 打開 **Settings > Desktop app > Quick write > Dictate anywhere**（按鍵用預設的右 Command）
 5. 點一下 Claude 的對話框，直接講。停下來就送出
 
@@ -144,7 +148,9 @@ Claude 桌面版的聽寫很準，但要一直壓著按鍵，講完還要自己�
 
 點一下別的 App 或網站的打字框，在那裡碰一下**右 Shift** 就好。Claude 要開著，因為聽寫是 Claude 做的。
 
-跟在 Claude 一樣，講完就送出。目前試過 ChatGPT 和 Muse 的 App，還有 Chrome 裡的 Facebook 和網址列（搜尋）；其他的應該也可以，但我還沒試。### ⚪️ 灰燈不是壞掉，是安全機制
+跟在 Claude 一樣，講完就送出。目前試過 ChatGPT 和 Muse 的 App，還有 Chrome 裡的 Facebook 和網址列（搜尋）；其他的應該也可以，但我還沒試。
+
+### ⚪️ 灰燈不是壞掉，是安全機制
 
 第一次點進一個新的 App 或網站，燈是灰色的，它不會聽。**這是故意的**：不然你一點進聊天室，旁邊講的話可能就直接傳出去了。
 

@@ -49,21 +49,24 @@ struct Brain {
     var resumeAt = 0.0, since = 0.0, lastLoud = 0.0, loudTime = 0.0, lastT = 0.0, lastSpeech = 0.0
     var floor = 0.0015, before = "", seen = "", changedAt = -1.0, send = true
     var quiet = 2.5, turns = true, typed = false, heard = false, minLoud = 0.004
+    var owed = false, carry = false, waitLoud = 0.0  // owed＝講到一半你點了同一個框，那句還沒送
 
     mutating func toggle(_ t: Double) -> [Act] {
         if s == .rest { s = .idle; resumeAt = t; lastSpeech = t; return [] }  // 等不及想先講：碰一下就聽
+        owed = false; carry = false
         if s != .off { let a: [Act] = s == .hold ? [.up] : []; s = .off; return a }
         s = .idle; resumeAt = t; lastSpeech = t; return []
     }
-    mutating func userTouched(_ t: Double, click: Bool = false) -> [Act] {
+    mutating func userTouched(_ t: Double, click: Bool = false, inBox: Bool = false) -> [Act] {
         if s == .off || s == .rest { return [] }
         let a: [Act] = s == .hold ? [.up] : []
+        owed = inBox && (owed || s == .hold && loudTime > 0.25 || s == .wait && send); carry = false
         s = .idle; resumeAt = t + (click ? 0.8 : 3); return a  // 點滑鼠多半是要回來講話，不用等 3 秒
     }
     // 按住了，但 Claude 沒有在聽：放手，等一下再按一次；一直不行就慢慢試
     mutating func missed(_ t: Double, tries: Int) -> [Act] {
         guard s == .hold else { return [] }
-        s = .idle; resumeAt = t + (tries < 3 ? 0.6 : 4); return [.up]
+        owed = carry; s = .idle; resumeAt = t + (tries < 3 ? 0.6 : 4); return [.up]
     }
     // Claude 在別的 App 裡是用模擬按鍵把字打進去的：不是使用者碰鍵盤，是字到了
     mutating func claudeTyped(_ t: Double) { if s == .wait { typed = true; changedAt = t } }
@@ -76,10 +79,12 @@ struct Brain {
             if t - lastSpeech > 600 { s = .off; return [.off] }  // 10 分鐘沒講話就自己關
             if hush { resumeAt = max(resumeAt, t + 0.05); lastSpeech = t; return [] }  // 電腦在朗讀，等它講完
             guard t >= resumeAt, front, let n = box() else { return [] }
-            before = n; since = t; lastLoud = t; loudTime = 0; s = .hold
+            carry = owed; owed = false
+            if !carry { before = n }  // 點之前那句的字可能已經進來了，要跟更早的比
+            since = t; lastLoud = t; loudTime = carry ? 0.3 : 0; s = .hold
             return [.down]
         case .hold:
-            if !front { s = .idle; resumeAt = t + 0.5; return [.up] }
+            if !front { carry = false; s = .idle; resumeAt = t + 0.5; return [.up] }
             let loud = level > max(minLoud, floor * 3)
             floor = min(0.02, floor + (level - floor) * (loud ? 0.0002 : 0.05))  // 講話時幾乎不動，不然長句會被當成背景聲
             if loud { loudTime += dt; lastLoud = t }
@@ -89,7 +94,7 @@ struct Brain {
             if hush && !spoke { s = .idle; resumeAt = t + 0.5; return [.up] }  // 換電腦講，先放手
             let done = spoke && (hush || t - lastLoud > quiet)
             if done || (spoke && t - since > 110) {  // Claude 一次最多聽 2 分鐘，太長先收字、下一段再送
-                send = done; s = .wait; since = t; seen = before; changedAt = -1; typed = false; return [.up]
+                send = done; s = .wait; since = t; seen = before; changedAt = -1; typed = false; waitLoud = 0; carry = false; return [.up]
             }
             if t - since > 100 { s = .idle; resumeAt = t + 0.6; return [.up] }
             return []
@@ -106,7 +111,11 @@ struct Brain {
                 if send && turns { s = .rest; heard = false; since = t; return [.enter] }
                 s = .idle; resumeAt = t + 0.3; return send ? [.enter] : []
             }
-            if t - since > 8 { s = .idle; resumeAt = t }
+            // 一直沒有字：剛剛可能只是咳一下。等太久你下一句會被吃掉，所以短的只等 3 秒；你又開口了就馬上聽
+            waitLoud = level > max(minLoud, floor * 3) ? waitLoud + dt : max(0, waitLoud - dt)
+            let limit = loudTime < 1 ? 3.0 : 8.0
+            if changedAt < 0, t - since > limit || (t - since > 2 && waitLoud > 0.2) { s = .idle; resumeAt = t }
+            else if t - since > 8 { s = .idle; resumeAt = t }
             return []
         }
     }
@@ -164,6 +173,24 @@ func selftest() {
     var m = Brain(); _ = m.toggle(0); var ma = m.tick(0.1, level: 0, front: true, box: { "" }); ma += m.missed(3.2, tries: 1)
     var mt = 3.25; while mt < 5 { ma += m.tick(mt, level: 0, front: true, box: { "" }); mt += 0.05 }
     ok(L("not listening: lets go and tries again", "沒在聽就放手再試一次"), ma == [.down, .up, .down], ma)
+    // 講到一半點滑鼠：點在同一個框裡，那句照樣送；點別的地方就不送
+    for same in [true, false] {
+        var b = Brain(); _ = b.toggle(0); var o: [Act] = [], c = 0, x = 0.0, hit = false
+        while x < 12 {
+            if x > 3.5 { c = 10 }
+            o += b.tick(x, level: talk(1, 3)(x), front: true, box: { String(repeating: "x", count: c) })
+            if x >= 3, !hit { hit = true; o += b.userTouched(x, click: true, inBox: same) }
+            x += 0.05
+        }
+        ok(same ? L("clicking inside the box still sends", "點同一個打字框，那句照樣送出") : L("clicking elsewhere does not send", "點別的地方就不送"), o.contains(.enter) == same, o)
+    }
+    // 咳一下之後，下一句不能被吃掉
+    var q = Brain(); _ = q.toggle(0); var qt = 0.0, ups = -1.0, again = -1.0
+    while qt < 14 { for a in q.tick(qt, level: talk(1, 1.5)(qt), front: true, box: { "" }) { if a == .up, ups < 0 { ups = qt }; if a == .down, ups >= 0, again < 0 { again = qt } }; qt += 0.05 }
+    ok(L("after a cough it listens again within 3 seconds", "咳一下之後，3 秒內就再聽"), ups > 0 && again > 0 && again - ups < 3.3, [])
+    var z = Brain(); _ = z.toggle(0); var zt = 0.0, zu = -1.0, zd = -1.0
+    while zt < 16 { let lv = talk(1, 3)(zt) > 0.01 || zt > 6 ? 0.08 : 0.0015; for a in z.tick(zt, level: lv, front: true, box: { "" }) { if a == .up, zu < 0 { zu = zt }; if a == .down, zu >= 0, zd < 0 { zd = zt } }; zt += 0.05 }
+    ok(L("talking again while waiting: listens right away", "等字的時候你又開口，馬上再聽"), zd > 0 && zd - zu < 2.5, [])
     print(bad == 0 ? L("✔ all passed", "✔ 全部通過") : L("✘ \(bad) failed", "✘ \(bad) 項沒過")); exit(bad == 0 ? 0 : 1)
 }
 if args.contains("--selftest") { selftest() }
@@ -241,6 +268,13 @@ func boxText() -> String? {
     guard let e = focused(), let role = attr(e, kAXRoleAttribute) as? String, [kAXTextAreaRole, kAXTextFieldRole, kAXComboBoxRole].contains(role) else { return nil }
     if attr(e, kAXSubroleAttribute) as? String == kAXSecureTextFieldSubrole { return nil }  // 密碼框不碰
     return attr(e, kAXValueAttribute) as? String ?? ""
+}
+
+// 滑鼠點的地方是不是就在現在的打字框裡
+func inFocusedBox(_ p: CGPoint) -> Bool {
+    guard boxText() != nil, let e = focused(), let v = attr(e, "AXFrame") else { return false }
+    var f = CGRect.zero
+    return AXValueGetValue(v as! AXValue, .cgRect, &f) && f.contains(p)
 }
 
 // 朗讀程式講話時把麥克風音量調到 0，講完調回來 → 用這個知道輪到誰
@@ -458,7 +492,7 @@ final class App: NSObject, NSApplicationDelegate {
         let front = brain.s != .off && place == target
         let was = brain.s
         peak = max(peak, level)
-        if was == .hold, !ready || t - earAt > 1 {  // 紅燈只在 Claude 真的在聽時亮；聽到一半斷了也要發現
+        if was == .hold, !ready || t - earAt > 0.15 {  // 紅燈只在 Claude 真的在聽時亮；聽到一半斷了也要發現
             earAt = t; let c = claudeListening(); if c == true { earKnown = true; deaf = 0 }
             if !ready {
                 switch ear(mic: c, held: t - downAt, known: earKnown) {
@@ -466,7 +500,7 @@ final class App: NSObject, NSApplicationDelegate {
                 case .red: ready = true; meterAt = 0; if c != false { misses = 0 }; say(L("🔴 Listening", "🔴 在聽"))
                 case .again: notHearing(t)
                 }
-            } else if c == false, earKnown { deaf += 1; if deaf >= 2 { notHearing(t) } }
+            } else if c == true { deaf = 0 } else if c == false, earKnown { deaf += 1; if deaf >= 3 { notHearing(t) } }
         }
         if brain.s == .hold, ready, t - meterAt > 0.3 {  // 選單列的音量格：看得到它有沒有聽到你
             meterAt = t
@@ -506,7 +540,8 @@ final class App: NSObject, NSApplicationDelegate {
         if args.contains("--debug"), brain.s == .hold || brain.s == .wait { print(String(format: "%.2f ✋ %@ type=%d pid=%d", now(), isClaude(from) ? "Claude 打字" : "你碰了", type.rawValue, from)) }
         if isClaude(from) { if type == .keyDown { brain.claudeTyped(now()) }; return Unmanaged.passUnretained(e) }
         flipID += 1
-        let acts = brain.userTouched(now(), click: type == .leftMouseDown || type == .rightMouseDown)
+        let click = type == .leftMouseDown || type == .rightMouseDown, busy = brain.s == .hold || brain.s == .wait
+        let acts = brain.userTouched(now(), click: click, inBox: type == .leftMouseDown && busy && inFocusedBox(e.location))
         if !acts.isEmpty { run(acts) }
         return Unmanaged.passUnretained(e)
     }
