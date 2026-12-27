@@ -4,6 +4,10 @@
 
 碰一下，就能一直講。講完停一下，自動送出。（[中文說明](#中文)）
 
+**📖 Picture guide · 圖解安裝：** [English](images/guide/en.png) · [繁體中文](images/guide/zh-TW.png) · [日本語](images/guide/ja.png) · [한국어](images/guide/ko.png) · [Tiếng Việt](images/guide/vi.png) · [Français](images/guide/fr.png) · [Deutsch](images/guide/de.png)
+
+<sub>Translated with AI. Spotted a mistake? Please tell me. The app itself is in English and Traditional Chinese for now.</sub>
+
 A tiny macOS helper for dictation with the Claude desktop app. Works in Claude, and in other apps and websites too. One Swift file, no dependencies.
 
 > Unofficial personal project, not affiliated with Anthropic.
@@ -141,7 +145,7 @@ Claude 桌面版的聽寫很準，但要一直壓著按鍵，講完還要自己�
 
 ### 下載 App
 
-第一次裝？看[圖解安裝說明](images/install-zh.png)，要按的地方都圈起來了。
+第一次裝？看[圖解安裝說明](images/guide/zh-TW.png)，要按的地方都圈起來了。
 
 用你自己的 Claude 帳號就能用。官方說明：Quick write 目前是測試版，Free、Pro、Max、Ultra 都有，Team 和 Enterprise 還沒有。我自己只試過 Max。需要 macOS 14 以上。
 
