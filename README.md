@@ -1,4 +1,4 @@
-# claude-handsfree
+# Handsfree for Claude: hands-free voice typing on Mac
 
 **Tap once, then just talk. Pause, and your message is sent.**
 
@@ -8,7 +8,7 @@
 
 <sub>Translated with AI. Spotted a mistake? Please tell me. The app itself is in English and Traditional Chinese for now.</sub>
 
-A tiny macOS helper for dictation with the Claude desktop app. Works in Claude, and in other apps and websites too. One Swift file, no dependencies.
+A free, open-source Mac app for hands-free dictation (speech to text) with the Claude desktop app. No key to hold, no API key. Works in Claude, and in other apps and websites too. One Swift file, no dependencies.
 
 > Unofficial personal project, not affiliated with Anthropic.
 
