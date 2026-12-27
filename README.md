@@ -20,6 +20,13 @@ It helps me say things I used to skip.
 
 Works with your own Claude account. Per Anthropic, Quick write is in beta on Free, Pro, Max and Ultra, and not on Team or Enterprise yet. I have only tested it on Max. You need macOS 14 or later.
 
+If you tried it and it helps, a star ⭐ is welcome. If it does not, please tell me what went wrong.
+
+> [!WARNING]
+> **Your words go wherever the cursor is.** Check it before you talk, especially in chat apps: if the cursor is still in a conversation, what you say is sent to that person. Tap right Shift to turn it off when you are done.
+>
+> Wait for your words to appear before you switch. If you move too soon, Claude may type them into the new box. Turn it off before you enter a password.
+
 1. Download the **.dmg** from [Releases](https://github.com/kirinmok/claude-handsfree/releases/latest), open it, and drag **Handsfree for Claude** onto the Applications folder next to it. That's the whole install
 2. Open it from Applications. macOS will block it the first time, because I don't have a paid Apple developer account. If you're fine with that, go to **System Settings > Privacy & Security** and click **Open Anyway**
 3. A small window asks for one permission. Click **Open settings** (the app is not in the list until you do), then turn on **Handsfree for Claude**. Still not in the list? Click **+** at the bottom and pick it from Applications. Then allow Microphone when asked. After updating the app, if it still says ⚠️, remove it from the Accessibility list with “–” and open it again
@@ -45,7 +52,7 @@ The first time you click into a new app or website, the light is gray and it doe
 - An app and its website count as two places
 - Claude and the browser's address bar never need the tap. The address bar only searches
 - To make it forget, use "Forget the places I tapped" in the 🎙️ menu
-- Don't want the first tap at all? The app asks you the first time you open it: **Ask me first** (recommended) or **Listen everywhere**. With the second one, every chat you click into is live. You can switch any time in the 🎙️ menu
+- Out of the box it only listens in Claude. The first time you use it somewhere else, it tells you what will happen and you decide. Don't want the first tap at all? Turn on **Listen everywhere** in the 🎙️ menu. Not recommended: every chat you click into is live
 
 **Be careful in chats with real people.** Once you tap there, whatever it hears goes out by itself, misheard words too. If you're not sure, don't tap.
 
@@ -83,7 +90,7 @@ It holds right Command for you, lets go when you stop talking, waits for the tex
 - It presses Return only in Claude, the address bar, and places where you tapped right Shift (or anywhere, if you ticked that), when that place is in front, the cursor is in a text box, and new text has arrived
 - It skips password boxes
 - Touch the keyboard or mouse and it lets go, then resumes 3 seconds after typing, or about 1 second after a click
-- It doesn't record or upload anything itself. It only reads the microphone's volume level. Your settings and the list of places you tapped (app or website names) stay on your Mac. Claude does the dictation. [Anthropic says](https://support.claude.com/en/articles/18981055) it doesn't store the audio, or the text unless "Clean up dictation" is on or you ask Claude to work on it. What you send is kept by the app you send it to
+- It doesn't record or upload anything itself. It only reads the microphone's volume level, and the text box you are in, to know when your words have arrived (kept in memory only, never logged). Your settings and the list of places you tapped (app or website names) stay on your Mac. Claude does the dictation. [Anthropic says](https://support.claude.com/en/articles/18981055) it doesn't store the audio, or the text unless "Clean up dictation" is on or you ask Claude to work on it. What you send is kept by the app you send it to
 - It turns itself off after 10 minutes of silence
 
 ## Before you run it
@@ -125,6 +132,13 @@ Claude 桌面版的聽寫很準，但要一直壓著按鍵，講完還要自己�
 
 ## 怎麼用
 
+試過覺得好用，再幫我點一顆星 ⭐（右上角 Star）。不好用也請跟我說，我來改。
+
+> [!WARNING]
+> **游標在哪裡，話就送到哪裡。** 開講之前先看一眼游標，尤其是 LINE、臉書、Messenger：忘記游標停在聊天室，你講的話會直接傳給對方。不用的時候碰一下右 Shift 關掉。
+>
+> 講完等字出來，再切到別的地方。太快切走的話，Claude 可能把字打進新的那一格。密碼框也一樣：輸入密碼前先關掉。
+
 ### 下載 App
 
 第一次裝？看[圖解安裝說明](images/install-zh.png)，要按的地方都圈起來了。
@@ -158,7 +172,7 @@ Claude 桌面版的聽寫很準，但要一直壓著按鍵，講完還要自己�
 - 同一家的 App 和網站，算兩個地方
 - Claude 和瀏覽器的網址列不用碰，網址列只是搜尋
 - 想讓它忘記，選單裡按「忘記碰過的地方」
-- 完全不想碰第一下？第一次打開 App 時會讓你選：「**先問我**」（建議）或「**到哪裡都直接聽**」。選後面那個，點進哪個聊天室，哪裡就在聽。之後在 🎙️ 選單隨時可以換
+- 一開始只在 Claude 裡聽。第一次在別的地方用，它會先告訴你會發生什麼事，你自己決定要不要開。完全不想碰第一下，可以到 🎙️ 選單打開「**到哪裡都直接聽**」，但不建議：點進哪個聊天室，哪裡就在聽
 
 **跟真人聊天的地方要小心**：碰過之後，它聽到什麼就會自己送出去，聽錯的也會。不確定就先不要碰。
 
@@ -196,7 +210,7 @@ swiftc -O handsfree.swift -o handsfree
 - 只在 Claude、網址列和你碰過右 Shift 的地方（或你勾了「到哪裡都直接聽」），而且那裡在最前面、游標在打字框、真的有新的字時，才會按 Return
 - 密碼框不碰
 - 你一碰鍵盤或滑鼠，它就放手：打字後等 3 秒，點滑鼠後約 1 秒就繼續
-- 自己不錄音、不連網，只看麥克風音量大小；設定和碰過的地方（App 或網站名稱）只存在你的 Mac。聽寫由 Claude 處理，[官方說明](https://support.claude.com/en/articles/18981055)寫著不存聲音；文字也不存，除非你開了「Clean up dictation」或再請 Claude 處理它。送出去的字，由你送去的那個 App 保存
+- 自己不錄音、不連網，只看麥克風音量大小，還有你正在用的打字框（才知道字到了沒，只放在記憶體、不記錄）；設定和碰過的地方（App 或網站名稱）只存在你的 Mac。聽寫由 Claude 處理，[官方說明](https://support.claude.com/en/articles/18981055)寫著不存聲音；文字也不存，除非你開了「Clean up dictation」或再請 Claude 處理它。送出去的字，由你送去的那個 App 保存
 - 10 分鐘沒人講話會自己關
 
 ## 請先知道

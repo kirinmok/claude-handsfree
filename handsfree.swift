@@ -25,7 +25,7 @@ let args = CommandLine.arguments
 let appName = Bundle.main.infoDictionary?["CFBundleName"] as? String ?? "Handsfree for Claude"
 let isApp = Bundle.main.bundlePath.hasSuffix(".app")  // 點兩下開的 App，還是終端機開的
 let saved = UserDefaults.standard  // App 選單裡選的，下次打開還在
-let turns = turnsByDefault || args.contains("--turns") || (isApp && saved.bool(forKey: "turns"))
+let turns = (saved.object(forKey: "turns") as? Bool ?? turnsByDefault) || args.contains("--turns") || (isApp && saved.bool(forKey: "turns"))
 let pause: Double = {
     if isApp, (0.8...10).contains(saved.double(forKey: "pause")) { return saved.double(forKey: "pause") }
     guard let i = args.firstIndex(of: "--pause") else { return 2.5 }
@@ -43,13 +43,14 @@ func fail(_ s: String) -> Never { if isApp { popup("Handsfree", s, [L("Quit", "�
 
 // ---------- 判斷（純邏輯，--selftest 會模擬） ----------
 enum Act: Equatable { case down, up, enter, off }
+func blank(_ s: String) -> Bool { !s.contains { !$0.isWhitespace } }
 struct Brain {
     enum S { case off, idle, hold, wait, rest }  // rest＝已送出，等電腦回完話（--turns）
     var s = S.off
     var resumeAt = 0.0, since = 0.0, lastLoud = 0.0, loudTime = 0.0, lastT = 0.0, lastSpeech = 0.0
     var floor = 0.0015, before = "", seen = "", changedAt = -1.0, send = true
     var quiet = 2.5, turns = true, typed = false, heard = false, minLoud = 0.004
-    var owed = false, carry = false, waitLoud = 0.0  // owed＝講到一半你點了同一個框，那句還沒送
+    var owed = false, carry = false, waitLoud = 0.0, owedAt = -100.0, late = false  // owed＝有一句講完了，字還沒到（或你點了同一個框），到了要送
 
     mutating func toggle(_ t: Double) -> [Act] {
         if s == .rest { s = .idle; resumeAt = t; lastSpeech = t; return [] }  // 等不及想先講：碰一下就聽
@@ -60,13 +61,21 @@ struct Brain {
     mutating func userTouched(_ t: Double, click: Bool = false, inBox: Bool = false) -> [Act] {
         if s == .off || s == .rest { return [] }
         let a: [Act] = s == .hold ? [.up] : []
-        owed = inBox && (owed || s == .hold && loudTime > 0.25 || s == .wait && send); carry = false
+        owed = inBox && (owed || carry || s == .hold && loudTime > 0.25 || s == .wait && send); carry = false; if owed { owedAt = t }
         s = .idle; resumeAt = t + (click ? 0.8 : 3); return a  // 點滑鼠多半是要回來講話，不用等 3 秒
     }
     // 按住了，但 Claude 沒有在聽：放手，等一下再按一次；一直不行就慢慢試
-    mutating func missed(_ t: Double, tries: Int) -> [Act] {
+    mutating func missed(_ t: Double, tries: Int, dropped: Bool = false) -> [Act] {
         guard s == .hold else { return [] }
-        owed = carry; s = .idle; resumeAt = t + (tries < 3 ? 0.6 : 4); return [.up]
+        owed = carry; s = .idle; resumeAt = t + (dropped && tries < 3 ? 0.2 : tries < 3 ? 0.6 : 4); return [.up]
+    }
+    // 上一句欠著沒送，但已經不是同一個打字框（或太久了）：不算數，免得送錯人
+    mutating func forget(_ t: Double, box: String?) -> [Act] {
+        guard owed || carry else { return [] }
+        owed = false; carry = false
+        if s == .hold { before = box ?? ""; loudTime = 0; lastLoud = t }
+        if s == .wait { s = .idle; resumeAt = t + 0.5 }
+        return []
     }
     // Claude 在別的 App 裡是用模擬按鍵把字打進去的：不是使用者碰鍵盤，是字到了
     mutating func claudeTyped(_ t: Double) { if s == .wait { typed = true; changedAt = t } }
@@ -78,13 +87,22 @@ struct Brain {
         case .idle:
             if t - lastSpeech > 600 { s = .off; return [.off] }  // 10 分鐘沒講話就自己關
             if hush { resumeAt = max(resumeAt, t + 0.05); lastSpeech = t; return [] }  // 電腦在朗讀，等它講完
+            if !front { owed = false }
             guard t >= resumeAt, front, let n = box() else { return [] }
             carry = owed; owed = false
             if !carry { before = n }  // 點之前那句的字可能已經進來了，要跟更早的比
-            since = t; lastLoud = t; loudTime = carry ? 0.3 : 0; s = .hold
+            since = t; lastLoud = t; loudTime = 0; s = .hold
             return [.down]
         case .hold:
             if !front { carry = false; s = .idle; resumeAt = t + 0.5; return [.up] }
+            if let n = box() {
+                if carry {
+                    if loudTime == 0, !blank(n), n != before {  // 上一句的字晚到了：現在送
+                        s = .wait; since = t; seen = before; changedAt = -1; typed = false; send = true; late = false; loudTime = 1; return [.up]
+                    }
+                    if loudTime == 0, t - since > 10 { carry = false }
+                } else if loudTime == 0 || n.count < before.count { before = n }  // 剛送出時框裡可能還是舊字，等它清空再當起點
+            }
             let loud = level > max(minLoud, floor * 3)
             floor = min(0.02, floor + (level - floor) * (loud ? 0.0002 : 0.05))  // 講話時幾乎不動，不然長句會被當成背景聲
             if loud { loudTime += dt; lastLoud = t }
@@ -94,27 +112,31 @@ struct Brain {
             if hush && !spoke { s = .idle; resumeAt = t + 0.5; return [.up] }  // 換電腦講，先放手
             let done = spoke && (hush || t - lastLoud > quiet)
             if done || (spoke && t - since > 110) {  // Claude 一次最多聽 2 分鐘，太長先收字、下一段再送
-                send = done; s = .wait; since = t; seen = before; changedAt = -1; typed = false; waitLoud = 0; carry = false; return [.up]
+                late = false; seen = before
+                if carry, let n = box(), !blank(n), n != before { seen = n; late = true }  // 上一句剛到，這一句還沒：等齊了一起送
+                send = done; s = .wait; since = t; changedAt = -1; typed = false; waitLoud = 0; return [.up]
             }
-            if t - since > 100 { s = .idle; resumeAt = t + 0.6; return [.up] }
+            if !spoke, t - since > 100 { s = .idle; resumeAt = t + 0.6; return [.up] }
             return []
         case .rest:
             if hush { heard = true; since = t }
             else if heard, t - since > 0.1 { s = .idle; resumeAt = t; lastSpeech = t }  // 它一講完就換你
-            else if !heard, t - since > 1.5 { s = .idle; resumeAt = t; lastSpeech = t }  // 還在忙、沒開口：先讓你講，等它開口再放手
+            else if !heard, t - since > 0.3 { s = .idle; resumeAt = t; lastSpeech = t }  // 還在忙、沒開口：先讓你講，等它開口再放手
             return []
         case .wait:
             if !front { s = .idle; resumeAt = t + 0.5; return [] }
             let n = box()  // 讀不到（游標跑掉、密碼框）就不送
+            if let n, blank(n), !blank(before), changedAt < 0 { before = n; seen = n }  // 上一句現在才清空，不是新的字
             if let n, n != seen { seen = n; changedAt = t }
-            if n != nil, changedAt >= 0, (typed || (!seen.isEmpty && seen != before)), t - changedAt > 0.6 {
+            if late, changedAt < 0, t - since > 2.5 { changedAt = t - 1 }  // 等不到第二句，先送已經到的
+            if n != nil, changedAt >= 0, (typed || (!blank(seen) && seen != before)), t - changedAt > 0.35 {
                 if send && turns { s = .rest; heard = false; since = t; return [.enter] }
                 s = .idle; resumeAt = t + 0.3; return send ? [.enter] : []
             }
             // 一直沒有字：剛剛可能只是咳一下。等太久你下一句會被吃掉，所以短的只等 3 秒；你又開口了就馬上聽
             waitLoud = level > max(minLoud, floor * 3) ? waitLoud + dt : max(0, waitLoud - dt)
             let limit = loudTime < 1 ? 3.0 : 8.0
-            if changedAt < 0, t - since > limit || (t - since > 2 && waitLoud > 0.2) { s = .idle; resumeAt = t }
+            if changedAt < 0, t - since > limit || (t - since > 2 && waitLoud > 0.2) { owed = send && loudTime >= 0.5; owedAt = t; s = .idle; resumeAt = t }
             else if t - since > 8 { s = .idle; resumeAt = t }
             return []
         }
@@ -151,8 +173,8 @@ func selftest() {
     let rk = run(8.2, hush: { _ in false }, text: false, typing: 6, talk(1, 3)); ok(L("Claude typing into another app counts as text", "Claude 在別的 App 打字，打完就送"), rk.starts(with: [.down, .up, .enter]), rk)
     let rg = run(12, hush: { _ in false }, text: false, typing: 6, boxUntil: 5.6, talk(1, 3)); ok(L("cursor left the text box: no Return", "游標不在打字框就不送"), !rg.contains(.enter), rg)
     let rh = run(8, hush: { _ in false }, hint: String(repeating: "h", count: 40), talk(1, 3)); ok(L("grey hint text in an empty box still sends", "空框裡有灰色提示字，照樣送出"), rh.starts(with: [.down, .up, .enter]), rh)
-    var r = run(8, talk(1, 3)); ok(L("--turns: a short break after sending", "--turns：送出後先停一下"), r == [.down, .up, .enter], r)
-    r = run(14, hush: { $0 > 7.5 && $0 < 10 }, talk(1, 3)); ok(L("--turns: listens again after the reply is read out", "--turns：朗讀完才再聽"), r == [.down, .up, .enter, .down], r)
+    var r = run(8, talk(1, 3)); ok(L("--turns: listens again right after sending", "--turns：送出後馬上再聽"), r == [.down, .up, .enter, .down], r)
+    r = run(14, hush: { $0 > 7.5 && $0 < 10 }, talk(1, 3)); ok(L("--turns: listens again after the reply is read out", "--turns：朗讀完才再聽"), r == [.down, .up, .enter, .down, .up, .down], r)
     r = run(20, hush: { $0 > 16 && $0 < 18 }, talk(1, 3)); ok(L("--turns: you can keep talking while it is busy", "--turns：它在忙的時候麥克風還是你的，它開口才放手"), r == [.down, .up, .enter, .down, .up, .down], r)
     r = run(11) { t in (t > 1 && t < 2) || (t > 4 && t < 5) ? 0.08 : 0.0015 }; ok(L("a 2 s pause does not cut you off", "中間停 2 秒不會切斷"), r.filter { $0 == .enter }.count == 1, r)
     r = run(20, hush: { _ in false }, { _ in 0.0015 }); ok(L("silence sends nothing", "沒講話不送"), r == [.down], r)
@@ -163,12 +185,12 @@ func selftest() {
     r = run(8, front: { $0 < 2 }, talk(1, 3)); ok(L("switching apps lets go without sending", "切到別的 App 就放開、不送出"), r == [.down, .up], r)
     r = run(125, hush: { _ in false }, talk(1, 130)); ok(L("over 2 minutes: collects text without sending", "講超過 2 分鐘會先收一次、不送"), r.prefix(3) == [.down, .up, .down] && !r.contains(.enter), r)
     r = run(1000, hush: { _ in false }, { _ in 0.003 }); ok(L("turns off after 10 quiet minutes", "10 分鐘沒講話自己關"), r.last == .off, r)
-    r = run(14, hush: { $0 > 7.5 && $0 < 10 }) { t in t > 1 && t < 3 ? 0.009 : 0.0015 }; ok(L("quiet speech is sent", "小聲講也會送"), r == [.down, .up, .enter, .down], r)
+    r = run(14, hush: { $0 > 7.5 && $0 < 10 }) { t in t > 1 && t < 3 ? 0.009 : 0.0015 }; ok(L("quiet speech is sent", "小聲講也會送"), r == [.down, .up, .enter, .down, .up, .down], r)
     r = run(9) { t in t > 1 && t < 3 ? 0.05 : 0.004 }; ok(L("works with fan noise", "背景有電扇聲也會送"), r.contains(.enter), r)
     r = run(8, hush: { $0 > 2 && $0 < 5 }) { _ in 0.0015 }; ok(L("lets go while the computer speaks", "電腦朗讀時放手，講完再聽"), r == [.down, .up, .down], r)
     r = run(12, hush: { $0 > 3 && $0 < 6 }, talk(1, 2.9)); ok(L("your sentence is still sent if the computer cuts in", "電腦插話時，你講完的那句照樣送出"), r.prefix(3) == [.down, .up, .enter], r)
     r = run(8.9, turns: false, talk(1, 3)); ok(L("default: keeps listening after sending", "預設：送出後繼續聽"), r == [.down, .up, .enter, .down], r)
-    ok(L("red only when Claude is really listening", "Claude 真的在聽才亮紅燈"), ear(mic: true, held: 0.1, known: false) == .red && ear(mic: false, held: 1, known: true) == .wait && ear(mic: false, held: 3.1, known: true) == .again, [])
+    ok(L("red only when Claude is really listening", "Claude 真的在聽才亮紅燈"), ear(mic: true, held: 0.4, known: false) == .red && ear(mic: true, held: 0.1, known: false) == .wait && ear(mic: false, held: 1, known: true) == .wait && ear(mic: false, held: 3.1, known: true) == .again, [])
     ok(L("can't see its microphone: works as before", "看不到它的麥克風時，照舊能用"), ear(mic: nil, held: 0.8, known: false) == .red && ear(mic: false, held: 3.1, known: false) == .red, [])
     var m = Brain(); _ = m.toggle(0); var ma = m.tick(0.1, level: 0, front: true, box: { "" }); ma += m.missed(3.2, tries: 1)
     var mt = 3.25; while mt < 5 { ma += m.tick(mt, level: 0, front: true, box: { "" }); mt += 0.05 }
@@ -184,6 +206,52 @@ func selftest() {
         }
         ok(same ? L("clicking inside the box still sends", "點同一個打字框，那句照樣送出") : L("clicking elsewhere does not send", "點別的地方就不送"), o.contains(.enter) == same, o)
     }
+    // 送出後 0.5 秒內要再聽；送出那一刻框裡還是舊字，也不能多按一次送出
+    var n = Brain(); _ = n.toggle(0); var nt = 0.0, sent = -1.0, back = -1.0, enters = 0
+    while nt < 20 {
+        let bx = sent < 0 ? (nt > 6 ? "old text" : "") : nt < sent + 0.8 ? "old text" : nt < sent + 9 ? "\n" : "new text"
+        let lv = nt > 1 && nt < 3 || sent > 0 && nt > sent + 1 && nt < sent + 4 ? 0.08 : 0.0015
+        for a in n.tick(nt, level: lv, front: true, box: { bx }) { if a == .enter { enters += 1; if sent < 0 { sent = nt } }; if a == .down, sent > 0, back < 0 { back = nt } }
+        nt += 0.05
+    }
+    ok(L("listens again within half a second after sending", "送出後半秒內就再聽"), back > 0 && back - sent < 0.5, [])
+    ok(L("box clearing late does not cause an extra Return", "框比較慢清空，也不會多按一次送出"), enters == 2, [])
+    // 字剛進來、還沒送出時連點三下同一個框：照樣送，而且只送一次
+    var k = Brain(); _ = k.toggle(0); var kt = 0.0, ko: [Act] = [], clicks = [6.55, 7.0, 7.5]
+    while kt < 16 {
+        let bx = ko.contains(.enter) ? "" : kt > 6.5 ? "hello" : ""
+        ko += k.tick(kt, level: talk(1, 3)(kt), front: true, box: { bx })
+        if let c = clicks.first, kt >= c { clicks.removeFirst(); ko += k.userTouched(kt, click: true, inBox: true) }
+        kt += 0.05
+    }
+    ok(L("clicking the box several times: still sent, once", "字進來後連點好幾下：照樣送，只送一次"), ko.filter { $0 == .enter }.count == 1, ko)
+    for leave in [true, false] {
+        var b = Brain(); _ = b.toggle(0); var o: [Act] = [], x = 0.0, hit = false, gone = false
+        while x < 12 {
+            o += b.tick(x, level: talk(1, 3)(x), front: true, box: { x > 3.5 ? "yyyyyyyyyy" : "" })
+            if x >= 3, !hit { hit = true; o += b.userTouched(x, click: true, inBox: true) }
+            if leave, x >= 4, !gone { gone = true; o += b.forget(x, box: "yyyyyyyyyy") }
+            x += 0.05
+        }
+        ok(leave ? L("moved to another text box: the old sentence is not sent", "換到別的打字框，舊的那句不送") : L("stayed in the same box: sent once", "還在同一個框：送一次"), o.filter { $0 == .enter }.count == (leave ? 0 : 1), o)
+    }
+    // 字很晚才到：不用再補講，到了就送；到的時候你正在講下一句，兩句都要送到；連講兩次一樣的話也都要送
+    func story(_ sec: Double, _ lv: @escaping (Double) -> Double, _ arrive: [(Double, String)], clearAfter: Double = 0.2) -> (Int, String, [Act]) {
+        var b = Brain(); _ = b.toggle(0); var x = 0.0, bx = "", clearAt = -1.0, c = 0, o: [Act] = [], left = arrive
+        while x < sec {
+            if clearAt >= 0, x >= clearAt { bx = ""; clearAt = -1 }
+            if let f = left.first, x >= f.0 { bx += f.1; left.removeFirst() }
+            for a in b.tick(x, level: lv(x), front: true, box: { bx }) { o.append(a); if a == .enter { c += 1; clearAt = x + clearAfter } }
+            x += 0.05
+        }
+        return (c, bx, o)
+    }
+    let two = { (a: Double, b: Double, c: Double, d: Double) in { (t: Double) -> Double in (t > a && t < b) || (t > c && t < d) ? 0.08 : 0.0015 } }
+    var st = story(30, talk(1, 3), [(16, "late")]); ok(L("text that arrives late is sent without talking again", "字很晚才到，不用再講話也會送"), st.0 == 1 && st.1.isEmpty, st.2)
+    st = story(40, two(1, 3, 14.5, 18), [(16, "one"), (22, "two")]); ok(L("late text while you talk again: nothing is left behind", "字晚到、你又在講下一句：兩句都送出"), st.0 >= 1 && st.1.isEmpty, st.2)
+    st = story(40, two(1, 3, 9, 11), [(6.5, "same"), (14.5, "same")]); ok(L("saying the same thing twice sends twice", "一樣的話講兩次，兩次都送"), st.0 == 2 && st.1.isEmpty, st.2)
+    st = story(40, two(1, 3, 8, 11), [(6.5, "a"), (14.5, "b")], clearAfter: 4); ok(L("box clearing 4 s late: still one Return each", "框慢 4 秒才清空，也是一句送一次"), st.0 == 2, st.2)
+    st = story(116, talk(1, 105), [(108.5, "long")]); ok(L("a 105 s sentence is sent", "連續講 105 秒也會送"), st.0 == 1, st.2)
     // 咳一下之後，下一句不能被吃掉
     var q = Brain(); _ = q.toggle(0); var qt = 0.0, ups = -1.0, again = -1.0
     while qt < 14 { for a in q.tick(qt, level: talk(1, 1.5)(qt), front: true, box: { "" }) { if a == .up, ups < 0 { ups = qt }; if a == .down, ups >= 0, again < 0 { again = qt } }; qt += 0.05 }
@@ -214,7 +282,7 @@ enum Ear { case wait, red, again }
 // mic：Claude 有沒有開著麥克風（nil＝看不到）；known：這次打開後看過它開麥克風，才能相信「沒有」是真的沒有
 func ear(mic: Bool?, held t: Double, known: Bool) -> Ear {
     guard let mic else { return t > 0.7 ? .red : .wait }
-    if mic { return t > 0.05 ? .red : .wait }
+    if mic { return t > 0.3 ? .red : .wait }
     return t < 3 ? .wait : known ? .again : .red
 }
 func command(_ down: Bool) {
@@ -266,13 +334,25 @@ func focused() -> AXUIElement? {
 }
 func boxText() -> String? {
     guard let e = focused(), let role = attr(e, kAXRoleAttribute) as? String, [kAXTextAreaRole, kAXTextFieldRole, kAXComboBoxRole].contains(role) else { return nil }
-    if attr(e, kAXSubroleAttribute) as? String == kAXSecureTextFieldSubrole { return nil }  // 密碼框不碰
+    var sub: CFTypeRef?
+    let err = AXUIElementCopyAttributeValue(e, kAXSubroleAttribute as CFString, &sub)
+    if err == .cannotComplete || err == .invalidUIElement || sub as? String == kAXSecureTextFieldSubrole { return nil }  // 密碼框、或問不到是不是密碼框：不碰
     return attr(e, kAXValueAttribute) as? String ?? ""
 }
 
+// 游標所在網頁的網址（不含 ? 後面）：同一個網站換了聊天室，也算換地方
+func page() -> String {
+    guard var e = focused() else { return "" }
+    for _ in 0..<60 {
+        if attr(e, kAXRoleAttribute) as? String == "AXWebArea" { return (attr(e, "AXURL") as? URL).map { ($0.host ?? "") + $0.path } ?? "" }
+        guard let up = attr(e, kAXParentAttribute), CFGetTypeID(up) == AXUIElementGetTypeID() else { return "" }
+        e = up as! AXUIElement
+    }
+    return ""
+}
 // 滑鼠點的地方是不是就在現在的打字框裡
 func inFocusedBox(_ p: CGPoint) -> Bool {
-    guard boxText() != nil, let e = focused(), let v = attr(e, "AXFrame") else { return false }
+    guard boxText() != nil, let e = focused(), let v = attr(e, "AXFrame"), CFGetTypeID(v) == AXValueGetTypeID() else { return false }
     var f = CGRect.zero
     return AXValueGetValue(v as! AXValue, .cgRect, &f) && f.contains(p)
 }
@@ -314,6 +394,7 @@ if args.contains("--probe") { for _ in 0..<40 { print(claudeListening() as Any);
 final class App: NSObject, NSApplicationDelegate {
     var brain: Brain = { var b = Brain(); b.quiet = pause; b.turns = turns; return b }(), level = 0.0, boxAt = -1.0, boxVal: String?, shiftAt = -1.0, tap: CFMachPort?, lastWarn = "", peak = 0.0, meterAt = 0.0, hush = false, hushAt = 0.0, target = claudePlace, tapped = Set(saved.stringArray(forKey: "places") ?? []).union([claudeID]), place: Place?, placeAt = -1.0, ready = false, downAt = 0.0, earAt = 0.0, deaf = 0, misses = 0, earKnown = false
     let awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "listening")  // 不讓 macOS 把背景的它放慢
+    var owedBox: AXUIElement?, owedPlace: Place?
     let engine = AVAudioEngine(), item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     func now() -> Double { ProcessInfo.processInfo.systemUptime }
     func say(_ s: String) { if s != lastWarn { lastWarn = s; print((args.contains("--debug") ? String(format: "%.2f ", now()) : "") + s) } }
@@ -344,13 +425,15 @@ final class App: NSObject, NSApplicationDelegate {
                 "1. Claude 的 Settings > Desktop app > Quick write，打開 Dictate anywhere，按鍵用預設的右 Command\n2. 點一下 Claude 的對話框\n3. 右上角變 🔴 就開始講，停下來會自動送出\n4. 再點一次這個 App，或碰一下右 Shift，就關掉或再打開\n\n打開的時候，旁邊的人講話也會被送出。"),
               [L("Got it", "知道了")])
     }
-    func askWhere() {  // 第一次打開就讓人自己選；直接按 Return 是比較安全的那個
-        guard isApp, !saved.bool(forKey: "askedWhere") else { return }
-        let safe = popup(L("Where should it listen?", "你想在哪裡用？"),
-                         L("Ask me first (recommended): in each new app or website, tap right Shift once. Then it remembers.\n\nListen everywhere: any text box you click is live, no tap. In a chat, whatever it hears is sent by itself, even things not meant for that person.\n\nClaude always works. You can change this later in the menu at the top right.",
-                           "先問我（建議）：到新的 App 或網站，第一次碰一下右 Shift，之後就記得。\n\n到哪裡都直接聽：點到任何打字框就開始聽，不用碰。點進聊天室的話，它聽到什麼就會自己送出去，包括不是要講給對方聽的話。\n\n在 Claude 裡兩種都直接能用。之後可以在右上角選單改。"),
-                         [L("Ask me first", "先問我"), L("Listen everywhere", "到哪裡都直接聽")])
-        saved.set(!safe, forKey: "everywhere"); saved.set(true, forKey: "askedWhere"); makeMenu()
+    func teach(_ p: Place) -> Bool {  // 第一次在 Claude 以外的地方用：當場講清楚一次，他自己決定要不要開
+        guard isApp, p != claudePlace, !p.key.hasSuffix("|"), !saved.bool(forKey: "taught") else { return true }
+        if brain.s != .off { stop() }
+        let yes = popup(L("Turn it on in \(p.name)?", "要在「\(p.name)」打開嗎？"),
+                        L("⚠️ Your words go wherever the cursor is. When you pause, they are sent by themselves. In a chat, the other person gets them right away.\n\nIf you turn it on:\n• Look at the cursor before you talk\n• Tap right Shift when you are done\n• It remembers this place. In every new place you tap right Shift once",
+                          "⚠️ 游標在哪裡，話就送到哪裡。停下來就會自己送出，在聊天室的話，對方會直接收到。\n\n打開的話，記得：\n• 開講前先看一眼游標\n• 不用了就碰一下右 Shift 關掉\n• 這個地方它會記得，每個新的地方都要先碰一次右 Shift"),
+                        [L("Turn on", "打開"), L("Cancel", "取消")])
+        if yes { saved.set(true, forKey: "taught") }
+        return yes
     }
     // ---------- App 的選單 ----------
     let menu = NSMenu()
@@ -370,7 +453,7 @@ final class App: NSObject, NSApplicationDelegate {
         for x in [15, 25, 40] { add(p, L("\(Double(x) / 10) seconds", "\(Double(x) / 10) 秒"), #selector(setPause(_:)), tag: x, on: abs(brain.quiet * 10 - Double(x)) < 0.5) }
         pi.submenu = p; menu.addItem(pi)
         add(menu, L("Wait while replies are read aloud", "電腦朗讀回覆時先不聽"), #selector(setTurns), on: brain.turns)
-        add(menu, L("Listen everywhere, no first tap", "到哪裡都直接聽，不用先碰"), #selector(setEverywhere), on: saved.bool(forKey: "everywhere"))
+        add(menu, L("⚠️ Listen everywhere (not recommended)", "⚠️ 到哪裡都直接聽（不建議）"), #selector(setEverywhere), on: saved.bool(forKey: "everywhere"))
         if tapped.count > 1 { add(menu, L("Forget the \(tapped.count - 1) places I tapped", "忘記碰過的 \(tapped.count - 1) 個地方"), #selector(forget)) }
         menu.addItem(.separator())
         add(menu, L("Quit", "結束"), #selector(quit))
@@ -378,7 +461,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
     @objc func setEverywhere() {
         let on = !saved.bool(forKey: "everywhere")
-        if on { guard popup(L("Listen everywhere?", "到哪裡都直接聽？"),
+        if on { guard popup(L("Listen everywhere? (not recommended)", "到哪裡都直接聽？（不建議）"),
                             L("It will listen in any text box you click, with no first tap. In a chat, whatever it hears is sent by itself, even things not meant for that person.\n\nYou can turn this off in the same menu.",
                               "之後點到任何打字框，它都會直接聽，不用先碰右 Shift。點進聊天室的話，它聽到什麼就會自己送出去，包括不是要講給對方聽的話。\n\n想改回來，在同一個選單取消打勾。"),
                             [L("Turn on", "打開"), L("Cancel", "取消")]) else { return } }
@@ -398,6 +481,10 @@ final class App: NSObject, NSApplicationDelegate {
         tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask,
                                 callback: { _, type, e, _ in me.onEvent(type, e) }, userInfo: nil)
         guard let tap else { fail(L("✘ No Accessibility permission. Turn it on, then open this again", "✘ 沒有「輔助使用」權限，打開後再開一次")) }
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.25)  // 別的 App 卡住時不等它，免得拖慢你的鍵盤
+        for n in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {  // 睡眠、切換使用者：放開按鍵並關掉
+            NSWorkspace.shared.notificationCenter.addObserver(forName: n, object: nil, queue: .main) { _ in if self.brain.s != .off { self.stop() } }
+        }
         CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
         AVCaptureDevice.requestAccess(for: .audio) { ok in DispatchQueue.main.async {
             guard ok else { fail(L("✘ No microphone permission. Turn it on in System Settings > Privacy & Security > Microphone", "✘ 沒有麥克風權限，請到系統設定 > 隱私權與安全性 > 麥克風打開")) }
@@ -406,7 +493,7 @@ final class App: NSObject, NSApplicationDelegate {
             }
             self.timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in self.tick() }
             self.draw(); print(L("✔ Ready: tap right Shift to start, tap again to stop. Control+C quits", "✔ 準備好了：碰一下「右 Shift」開始，再碰一下關掉。結束程式按 Control＋C"))
-            self.welcome(); self.askWhere()
+            self.welcome()
             if args.contains("--on") || isApp { self.on() }
         } }
     }
@@ -443,13 +530,13 @@ final class App: NSObject, NSApplicationDelegate {
     func run(_ acts: [Act]) {
         for a in acts {
             switch a {
-            case .down: command(true); ready = false; downAt = now(); if args.contains("--debug") { print(String(format: "%.2f ⌘", downAt)) }
+            case .down: command(true); ready = false; deaf = 0; downAt = now(); if args.contains("--debug") { print(String(format: "%.2f ⌘", downAt)) }
             case .up:
                 command(false)
                 if args.contains("--debug") { print(String(format: "   （這段最大聲 %.4f，背景 %.4f，講話 %.1f 秒）", peak, brain.floor, brain.loudTime)) }
                 peak = 0; lastWarn = ""
             case .enter:
-                guard here() == target, boxText() != nil else { say(L("⚠️ You moved or left the text box, not sent", "⚠️ 你換地方了，或游標不在打字框，沒有送出")); break }
+                guard here() == target, boxText() != nil, sameBox(), !brain.carry || sameOwedBox(now()) else { say(L("⚠️ You moved or left the text box, not sent", "⚠️ 你換地方了，或游標不在打字框，沒有送出")); break }
                 post(36, true, flags: []); post(36, false, flags: []); say(L("✔ Sent", "✔ 送出"))
             case .off: mic(false); say(L("🎙️ Quiet for 10 minutes, turned off", "🎙️ 10 分鐘沒講話，先關掉"))
             }
@@ -469,6 +556,7 @@ final class App: NSObject, NSApplicationDelegate {
         }
         if let p, brain.s == .off || !known(p) {  // 開始，或在別的地方碰：搬到這裡聽
             guard brain.s == .off || boxText() != nil else { stop(); return }
+            if !tapped.contains(p.key), !teach(p) { return }
             if brain.s != .off { stop() }
             target = p; if tapped.insert(p.key).inserted { saved.set(tapped.subtracting([claudeID]).sorted(), forKey: "places"); makeMenu() }  // 碰過的地方一直記得，下次打開也是
             if p != claudePlace { say("📍 \(p.name)") }
@@ -477,8 +565,20 @@ final class App: NSObject, NSApplicationDelegate {
         say(brain.s == .off ? L("🎙️ Off", "🎙️ 關掉了") : L("🟡 On", "🟡 打開了")); run(acts)
     }
     func stop() { while brain.s != .off { run(brain.toggle(now())) }; mic(false); say(L("🎙️ Off", "🎙️ 關掉了")); draw() }
+    // 講話的時候在哪個框，就只送那個框（Claude 自己的對話不用這麼嚴，新對話送出後框會換掉）
+    var heldBox: AXUIElement?, heldPage = "", bindAt = 0.0
+    func bind(_ t: Double) { if t - bindAt > 0.3 { bindAt = t; heldBox = focused(); heldPage = target == claudePlace ? "" : page() } }
+    func sameBox() -> Bool {
+        if target == claudePlace { return true }
+        guard let a = heldBox, let b = focused() else { return false }
+        return CFEqual(a, b) && heldPage == page()
+    }
+    func sameOwedBox(_ t: Double) -> Bool {
+        guard t - brain.owedAt < 30, let a = owedBox, let b = focused(), place == owedPlace else { return false }
+        return CFEqual(a, b)
+    }
     func notHearing(_ t: Double) {
-        misses += 1; deaf = 0; ready = false; run(brain.missed(t, tries: misses))
+        let dropped = ready; misses += 1; deaf = 0; ready = false; run(brain.missed(t, tries: misses, dropped: dropped))
         say(misses < 3 ? L("⚠️ Claude isn't listening, trying again", "⚠️ Claude 沒有在聽，再試一次")
                        : L("⚠️ Claude still isn't listening. Is it open, and is “Dictate anywhere” on?", "⚠️ Claude 一直沒在聽：看一下 Claude 有沒有開著、Dictate anywhere 有沒有打開"))
     }
@@ -492,8 +592,8 @@ final class App: NSObject, NSApplicationDelegate {
         let front = brain.s != .off && place == target
         let was = brain.s
         peak = max(peak, level)
-        if was == .hold, !ready || t - earAt > 0.15 {  // 紅燈只在 Claude 真的在聽時亮；聽到一半斷了也要發現
-            earAt = t; let c = claudeListening(); if c == true { earKnown = true; deaf = 0 }
+        if was == .hold {  // 紅燈只在 Claude 真的在聽時亮；聽到一半斷了也要發現
+            let c = claudeListening(); if c != false { deaf = 0 }; if c == true { earKnown = true }
             if !ready {
                 switch ear(mic: c, held: t - downAt, known: earKnown) {
                 case .wait: break
@@ -511,6 +611,8 @@ final class App: NSObject, NSApplicationDelegate {
             hushAt = t; let h = micMuted()
             if h != hush { hush = h; if brain.s != .off { say(h ? L("🔵 Mic muted, waiting", "🔵 電腦在講話，先放手") : L("🔵 Your turn", "🔵 電腦講完了，換你")) } }
         }
+        if brain.owed || brain.carry, !sameOwedBox(t) { run(brain.forget(t, box: boxText())) }
+        if brain.s == .hold, brain.loudTime == 0, front { bind(t) }
         run(brain.tick(t, level: level, front: front, hush: hush) {
             if t - self.boxAt > 0.2 {
                 self.boxAt = t; let v = boxText()
@@ -519,12 +621,13 @@ final class App: NSObject, NSApplicationDelegate {
             }
             return self.boxVal
         })
+        if was == .wait, brain.owed { owedBox = target == claudePlace ? focused() : heldBox; owedPlace = place }
         if brain.s == .idle, !hush, t > brain.resumeAt + 1.5 { say(front ? L("🟡 Click the message box", "🟡 請點一下對話框") : L("🟡 Another app is in front, not listening", "🟡 切到別的 App，先不聽")) }
         draw()
         if was == .wait, brain.s == .idle, brain.changedAt < 0, front { say(L("⚠️ Heard you, but no text arrived", "⚠️ 有聽到聲音，但字沒有進來")) }
     }
     func onEvent(_ type: CGEventType, _ e: CGEvent) -> Unmanaged<CGEvent>? {
-        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { if let tap { CGEvent.tapEnable(tap: tap, enable: true) }; return Unmanaged.passUnretained(e) }
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { run(brain.userTouched(now())); if let tap { CGEvent.tapEnable(tap: tap, enable: true) }; return Unmanaged.passUnretained(e) }
         if e.getIntegerValueField(.eventSourceUserData) == mine { return Unmanaged.passUnretained(e) }
         let key = e.getIntegerValueField(.keyboardEventKeycode)
         if type == .flagsChanged && key == 60 {  // 右 Shift：按下到放開 0.35 秒內、中間沒按別的，才算「碰一下」
@@ -540,13 +643,15 @@ final class App: NSObject, NSApplicationDelegate {
         if args.contains("--debug"), brain.s == .hold || brain.s == .wait { print(String(format: "%.2f ✋ %@ type=%d pid=%d", now(), isClaude(from) ? "Claude 打字" : "你碰了", type.rawValue, from)) }
         if isClaude(from) { if type == .keyDown { brain.claudeTyped(now()) }; return Unmanaged.passUnretained(e) }
         flipID += 1
-        let click = type == .leftMouseDown || type == .rightMouseDown, busy = brain.s == .hold || brain.s == .wait
-        let acts = brain.userTouched(now(), click: click, inBox: type == .leftMouseDown && busy && inFocusedBox(e.location))
+        let click = type == .leftMouseDown || type == .rightMouseDown, busy = brain.s == .hold || brain.s == .wait || brain.owed
+        let inBox = type == .leftMouseDown && busy && place == target && inFocusedBox(e.location)
+        if inBox { owedBox = focused(); owedPlace = place }
+        let acts = brain.userTouched(now(), click: click, inBox: inBox)
         if !acts.isEmpty { run(acts) }
         return Unmanaged.passUnretained(e)
     }
 }
-func bye(_ s: Int32) { if held { command(false) }; exit(0) }  // 不管怎麼結束都放開 Command
+func bye(_ s: Int32) { if held { command(false) }; exit(0) }  // 正常結束會放開 Command；被強制結束的話，按一下右 Command 就放開了
 for s in [SIGINT, SIGTERM, SIGHUP] { signal(s, bye) }
 if !isApp, !AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) {
     fail(L("✘ Allow Accessibility access, then run again", "✘ 還沒有「輔助使用」權限，允許之後再跑一次"))
