@@ -11,6 +11,7 @@ import AppKit
 import ApplicationServices
 import AVFoundation
 import CoreAudio
+import ServiceManagement
 
 setvbuf(stdout, nil, _IONBF, 0)
 
@@ -19,6 +20,7 @@ setvbuf(stdout, nil, _IONBF, 0)
 // --turns      電腦朗讀時先不聽，朗讀完換你（朗讀程式要在朗讀時把麥克風音量調到 0）
 //              stay quiet while your text-to-speech is speaking (it must set mic volume to 0 while speaking)
 // --on         一打開就開始聽 start listening right away
+// --login-on   （App）設成開機自動待命 open at login, waiting quietly
 // --debug      印出每一段的音量 print levels
 let turnsByDefault = false
 let args = CommandLine.arguments
@@ -33,6 +35,13 @@ let pause: Double = {
     return v
 }()
 let zh = Locale.preferredLanguages.first?.hasPrefix("zh") ?? false
+// 開機自動開的（系統說的；或已設成開機待命、而且開機不到 3 分鐘）就只待命
+func startsQuiet(byLogin: Bool, loginOn: Bool, uptime: Double) -> Bool { byLogin || (loginOn && uptime < 180) }
+func secondsSinceBoot() -> Double {
+    var t = timeval(), n = MemoryLayout<timeval>.size
+    guard sysctlbyname("kern.boottime", &t, &n, nil, 0) == 0 else { return .infinity }
+    return Date().timeIntervalSince1970 - Double(t.tv_sec)
+}
 func L(_ en: String, _ tw: String) -> String { zh ? tw : en }
 @discardableResult func popup(_ title: String, _ text: String, _ buttons: [String]) -> Bool {  // 按第一個按鈕＝true
     let a = NSAlert(); a.messageText = title; a.informativeText = text; buttons.forEach { a.addButton(withTitle: $0) }
@@ -182,6 +191,8 @@ func selftest() {
         return out
     }
     func ok(_ n: String, _ c: Bool, _ x: [Act]) { print(c ? "OK" : "✘", n, c ? "" : "\(x)"); if !c { bad += 1 } }
+    ok(L("opened at login: waits, does not listen", "開機自動開的：只待命，不聽"), startsQuiet(byLogin: true, loginOn: true, uptime: 9999) && startsQuiet(byLogin: false, loginOn: true, uptime: 40), [])
+    ok(L("opened by hand: listens right away", "自己點開的：馬上聽"), !startsQuiet(byLogin: false, loginOn: true, uptime: 9999) && !startsQuiet(byLogin: false, loginOn: false, uptime: 40), [])
     for (click, wait) in [(true, 1.0), (false, 3.2)] {
         var b = Brain(); _ = b.toggle(0); _ = b.userTouched(0, click: click)
         var t = 0.0, at = -1.0
@@ -482,7 +493,12 @@ final class App: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ n: Notification) {
         guard isApp else { makeMenu(); start(); return }
-        takeLock(); makeMenu(); draw()
+        // 開機時自己開的只待命、不聽；自己點開的才直接聽。要在跳任何視窗之前先看是誰開的
+        let byLogin = NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == OSType(keyAELaunchedAsLogInItem)
+        quietStart = startsQuiet(byLogin: byLogin, loginOn: SMAppService.mainApp.status == .enabled, uptime: secondsSinceBoot())
+        takeLock()
+        if args.contains("--login-on"), SMAppService.mainApp.status != .enabled { setLogin() }
+        makeMenu(); draw()
         if Bundle.main.bundlePath.hasPrefix("/Volumes/") || Bundle.main.bundlePath.contains("/AppTranslocation/") {  // 從安裝視窗直接打開
             let leave = popup(L("Is this the installer window?", "這是從安裝視窗打開的嗎？"),
                               L("If you opened it from the installer or the download folder, drag it onto the Applications folder first, then open it from there. macOS may forget the permission otherwise.\n\nIf you keep your apps on an external drive, continue.",
@@ -555,8 +571,24 @@ final class App: NSObject, NSApplicationDelegate {
         add(menu, L("⚠️ Listen everywhere (not recommended)", "⚠️ 到哪裡都直接聽（不建議）"), #selector(setEverywhere), on: saved.bool(forKey: "everywhere"))
         if tapped.count > 1 { add(menu, L("Forget the \(tapped.count - 1) places I tapped", "忘記碰過的 \(tapped.count - 1) 個地方"), #selector(forget)) }
         menu.addItem(.separator())
+        add(menu, L("Open at login (waits, does not listen)", "開機自動待命（先不聽）"), #selector(setLogin), on: SMAppService.mainApp.status == .enabled)
         add(menu, L("Quit", "結束"), #selector(quit))
         item.menu = menu
+    }
+    @objc func setLogin() {
+        let app = SMAppService.mainApp
+        do {
+            if app.status == .enabled { try app.unregister() } else { try app.register() }
+            print("login item: \(app.status.rawValue)")
+        } catch {
+            print("⚠️ login item: \(error)")
+            if app.status != .requiresApproval { popup(L("Could not change it", "沒有改成功"), error.localizedDescription, [L("OK", "知道了")]) }
+        }
+        if app.status == .requiresApproval {
+            popup(L("Allow it in Login Items", "還要允許一次"), L("Turn on “\(appName)” in the settings page that opens next.", "等一下打開的「登入項目」裡，把「\(appName)」打開。"), [L("OK", "知道了")])
+            SMAppService.openSystemSettingsLoginItems()
+        }
+        makeMenu()
     }
     @objc func setEverywhere() {
         let on = !saved.bool(forKey: "everywhere")
@@ -574,6 +606,7 @@ final class App: NSObject, NSApplicationDelegate {
     @objc func setTurns() { brain.turns.toggle(); saved.set(brain.turns, forKey: "turns"); makeMenu() }
     @objc func quit() { NSApp.terminate(nil) }
     var timer: Timer?
+    var quietStart = false
 
     var round = 0  // 第幾次啟動；上一次還沒回來的麥克風詢問不算數
     func notYet() {  // 攔截開不起來：App 就繼續等權限，不結束
@@ -609,7 +642,8 @@ final class App: NSObject, NSApplicationDelegate {
             self.timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in self.tick() }
             self.draw(); print(L("✔ Ready: tap right Shift to start, tap again to stop. Control+C quits", "✔ 準備好了：碰一下「右 Shift」開始，再碰一下關掉。結束程式按 Control＋C"))
             self.welcome()
-            if args.contains("--on") || isApp { self.on() }
+            if args.contains("--on") || (isApp && !self.quietStart) { self.on() }
+            self.quietStart = false
         } }
     }
     func on() { run(brain.toggle(now())); mic(true); say(L("🟡 On", "🟡 打開了")) }

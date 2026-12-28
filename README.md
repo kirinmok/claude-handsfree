@@ -42,7 +42,7 @@ If you tried it and it helps, a star ⭐ is welcome. If it does not, please tell
 
 Wait for 🔴 before you talk. It lights up once Claude is really listening, so your first words are not lost. If you see ⚠️ instead, check that Claude is open and "Dictate anywhere" is on.
 
-The 🎙️ menu in the menu bar has the pause length and Quit. It uses your own Claude account.
+The 🎙️ menu in the menu bar has the pause length, "Open at login" and Quit. With "Open at login" ticked, it waits quietly after a restart and listens only when you tap right Shift. It uses your own Claude account.
 
 ### Use it in other apps
 
@@ -160,7 +160,7 @@ Claude 桌面版的聽寫很準，但要一直壓著按鍵，講完還要自己�
 
 看到 🔴 再開口。Claude 真的開始聽了它才會亮，開頭的字才不會漏掉。看到 ⚠️ 的話，檢查 Claude 有沒有開著、Dictate anywhere 有沒有打開。
 
-右上角 🎙️ 選單可以改停頓秒數、結束程式。用的是你自己的 Claude 帳號。
+右上角 🎙️ 選單可以改停頓秒數、設成「開機自動待命」、結束程式。打勾之後，重開機它會自己待命，先不聽，碰一下右 Shift 才開始。用的是你自己的 Claude 帳號。
 
 ### 在別的 App 也能用
 
